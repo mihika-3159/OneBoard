@@ -41,19 +41,9 @@ def register_forecast(db, tenant, decision_id, adviser, metric, point, lower, up
 
 
 def register_model_forecast(db, tenant, meeting_id, argument_id):
-    meeting = db.query(CouncilMeeting).filter_by(business_id=tenant,id=meeting_id,founder_decision="approved").first()
-    if not meeting or meeting.stage != "completed":
-        raise ValueError("Approved completed meeting required")
-    decision_id = (meeting.structured_synthesis or {}).get("decision_id")
-    argument = next((item for item in meeting.deliberation_transcript or [] if item.get("argument_id")==argument_id),None)
-    if not argument or not decision_id or argument.get("simulated") or argument.get("output_limit_reached"):
-        raise ValueError("Genuine adviser forecast unavailable")
-    forecast = argument.get("forecast_proposal")
-    if not forecast or not argument.get("citations") or not references_current(db,tenant,argument["citations"]):
-        raise ValueError("Forecast evidence unavailable or changed")
-    return register_forecast(db,tenant,decision_id,argument["adviser"],forecast["metric"],
-        forecast["point"],forecast["lower"],forecast["upper"],forecast["confidence"],forecast["days"],
-        provenance={"meeting_id":meeting.id,"argument_id":argument_id,"model":argument.get("provider_model")})
+    # Historical forecasts remain readable for calibration, but model-generated
+    # point estimates must never become new numerical forecasts.
+    raise ValueError("Numerical forecasts require the deterministic Finance scenario tool")
 
 
 def interval_wilson(success, n):
