@@ -35,3 +35,30 @@ async def test_quota_failure_is_not_inference(monkeypatch):
     monkeypatch.setattr(adapter,"_client",lambda:httpx.AsyncClient(transport=httpx.MockTransport(lambda _:httpx.Response(429))))
     res=await adapter.send(None,adapter.origin,"/api/chat",{"model":MODEL,"messages":[],"options":{"num_predict":64}},None)
     assert res.status_code==429 and not adapter.verified
+
+@pytest.mark.asyncio
+async def test_rate_limit_cooldown_blocks_replay_and_recovers(monkeypatch):
+    from apps.api.services.hf_space_adapter import HFQuotaUnavailable
+    import apps.api.services.hf_space_adapter as module
+    now=[100.0]
+    monkeypatch.setattr(module.time,"monotonic",lambda:now[0])
+    adapter=HFSpaceAdapter("https://fixture.hf.space","hf_fixture")
+    calls=[]
+    def handle(req):
+        calls.append(req.method)
+        if len(calls)==1:return httpx.Response(429,headers={"Retry-After":"30"})
+        if req.method=="POST":return httpx.Response(200,json={"event_id":"test-event"})
+        result={"model":MODEL,"revision":REVISION,"device":"cuda","content":"Result",
+                "input_tokens":12,"output_tokens":2,"finish_reason":"stop","gpu_generation_seconds":1.25}
+        return httpx.Response(200,text="event: complete\ndata: "+json.dumps([result])+"\n\n")
+    monkeypatch.setattr(adapter,"_client",lambda:httpx.AsyncClient(transport=httpx.MockTransport(handle)))
+    payload={"model":MODEL,"messages":[{"role":"user","content":"Synthetic"}],"options":{"num_predict":64}}
+    assert (await adapter.send(None,adapter.origin,"/api/chat",payload,None)).status_code==429
+    with pytest.raises(HFQuotaUnavailable):
+        await adapter.send(None,adapter.origin,"/api/chat",payload,None)
+    assert calls==["POST"]
+    now[0]+=31
+    assert (await adapter.send(None,adapter.origin,"/api/chat",payload,None)).status_code==200
+    usage=adapter.usage()
+    assert usage["attempts"]==2 and usage["completed"]==1
+    assert usage["gpu_generation_seconds"]==1.25 and usage["measured_calls"]==1

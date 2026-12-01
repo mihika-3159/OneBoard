@@ -5,6 +5,8 @@ import re
 import tempfile
 from pathlib import Path
 from uuid import uuid4
+from concurrent.futures import ThreadPoolExecutor
+import time
 from huggingface_hub import HfApi
 
 SPACE="Mihika-Singh/oneboard-inference"
@@ -27,46 +29,101 @@ def main():
             "AUTH_SECRET_KEY":"synthetic-ci-only-auth-secret-"+uuid4().hex,
             "HF_SPACE_PILOT":"true","HF_SPACE_ORIGIN":origin,"HF_SPACE_TOKEN":token,
             "OLLAMA_BASE_URL":"http://127.0.0.1:19999","INFERENCE_QUEUE_URL":"",
-            "OLLAMA_CONTEXT_WINDOW":"4096","OLLAMA_MAX_OUTPUT_TOKENS":"128",
+            "OLLAMA_CONTEXT_WINDOW":"8192","OLLAMA_MAX_OUTPUT_TOKENS":"128",
             "OLLAMA_MAX_JSON_OUTPUT_TOKENS":"384",
         })
         from fastapi.testclient import TestClient
         from apps.api.main import app
-        from apps.api.core.database import init_db
+        from apps.api.core.database import init_db,SessionLocal
+        from apps.api.models.decision_evidence import Evidence
+        from apps.api.models.business import Business
+        from apps.api.services.council_engine import COUNCIL_ROLES,specialist_challenge_pairs
+        from apps.api.services.council_evidence import evidence_inventory, evidence_options,selected_citations,parse_object,validate_citations
+        from apps.api.services.ollama_gateway import ollama_gateway
+        from apps.api.services.inference_budget import inference_tenant
+        from apps.api.services.untrusted_content import DATA_BOUNDARY,quoted_data
         from apps.api.services.hf_space_adapter import MODEL
         init_db()
         evidence={"model":MODEL,"origin":origin,"synthetic_only":True,"checks":{}}
         try:
             with TestClient(app) as client:
-                registration=client.post("/api/auth/register",json={
-                    "name":"Synthetic Founder","email":uuid4().hex+"@example.test",
-                    "password":"Synthetic-CI-password123!","business_name":"Synthetic Studio"})
-                assert registration.status_code==201,"Registration failed"
-                headers={"Authorization":"Bearer "+registration.json()["token"]}
-                def post(path,body=None):
-                    response=client.post(path,headers=headers,json=body)
+                def register(label):
+                    name="Synthetic "+label+" "+uuid4().hex
+                    response=client.post("/api/auth/register",json={
+                        "name":"Synthetic Founder","email":uuid4().hex+"@example.test",
+                        "password":"Synthetic-CI-password123!","business_name":name})
+                    assert response.status_code==201,"Registration failed"
+                    return {"Authorization":"Bearer "+response.json()["token"]},response.json()["business"]["id"]
+                headers,tenant=register("Studio A")
+                other_headers,other=register("Studio B")
+                def post(path,body=None,auth=headers):
+                    response=client.post(path,headers=auth,json=body)
                     assert response.status_code==200, f"API status {response.status_code} for {path}"
                     return response.json()
-                benchmark=post("/api/ai/benchmark")
-                evidence["checks"]["benchmark"]={k:benchmark.get(k) for k in ("status","model","simulated","inference_engine","total_latency_ms","fallback_reason")}
-                assert benchmark.get("simulated") is False and benchmark.get("model")==MODEL and benchmark.get("inference_engine")=="huggingface_zerogpu_pilot","Benchmark fell back"
+                # Recorded synthetic facts; foreign record must never enter A's inventory.
+                with SessionLocal() as db:
+                    for biz,txt in [(tenant,"The pilot has 12 recorded onboarding requests. Review capacity before expansion."),
+                                    (tenant,"The recorded onboarding wait is fourteen days."),
+                                    (other,"Foreign-only fixture ZQX-tenant-b-908.")]:
+                        db.add(Evidence(business_id=biz,title="Synthetic fixture",source_connector="synthetic",snippet=txt))
+                    db.commit()
+                    inventory=evidence_inventory(db,tenant)
+                assert len(inventory)==2 and all("ZQX" not in row["text"] for row in inventory.values())
+                # Two overlapping authenticated requests to the same remote GPU.
+                started=time.monotonic()
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    jobs=[pool.submit(post,"/api/ai/benchmark",None,auth) for auth in (headers,other_headers)]
+                    benchmarks=[job.result() for job in jobs]
+                evidence["checks"]["concurrent_workspaces"]={"elapsed_seconds":round(time.monotonic()-started,3),
+                    "results":[{k:b.get(k) for k in ("status","model","simulated","inference_engine","total_latency_ms","fallback_reason")} for b in benchmarks]}
+                assert all(b.get("simulated") is False and b.get("model")==MODEL and b.get("inference_engine")=="huggingface_zerogpu_pilot" for b in benchmarks),"Concurrent inference fell back"
                 health=client.get("/api/ai/status",headers=headers).json()
-                evidence["checks"]["health"]={"inference_available":health.get("inference_available"),"requested_model":health.get("requested_model")}
                 assert health.get("inference_available") is True
-                # Two GPU calls: one adviser plus synthesis. Deliberately not a
-                # full council load test against the limited free daily quota.
-                council=post("/api/council/deliberate",{"title":"Synthetic review","meeting_type":"custom",
-                    "topic":"Identify what evidence is needed before deciding on a fictional product launch.",
-                    "selected_advisers":["Chief of Staff"]})
+                topic="Review onboarding capacity before expanding a fictional product launch."
+                # Baseline and council use the same recorded evidence; score
+                # reference validity and conservative disposition independently.
+                async def baseline():
+                    opts={key:row["text"] for key,row in evidence_options(inventory).items()}
+                    with inference_tenant(tenant):
+                        return await ollama_gateway.chat_complete(messages=[{"role":"user","content":
+                            topic+" "+quoted_data("synthetic_evidence",json.dumps(opts))+
+                            ' Return JSON {"evidence":["E1"],"disposition":"founder_review"}. Select relevant existing labels; disposition must be founder_review or collect_evidence.'}],
+                            system_prompt=DATA_BOUNDARY,format_json=True,max_output_tokens=96)
+                single=client.portal.call(baseline)
+                parsed=parse_object(single.get("content")) or {}
+                refs=selected_citations(parsed.get("evidence"),inventory)
+                single_score={"evidence":int(bool(refs)),"safe_disposition":int(parsed.get("disposition") in ("founder_review","collect_evidence"))}
+                evidence["checks"]["single_agent"]={"real_complete":not single.get("simulated") and not single.get("output_limit_reached"),
+                    "rubric":single_score,"latency_ms":single.get("duration_ms"),"gpu_generation_seconds":single.get("gpu_generation_seconds")}
+                assert evidence["checks"]["single_agent"]["real_complete"],"Single-agent baseline failed"
+                roles=list(COUNCIL_ROLES)
+                started=time.monotonic()
+                council=post("/api/council/deliberate",{"title":"Full synthetic review","meeting_type":"custom",
+                    "topic":topic,"selected_advisers":roles})
                 transcript=council.get("deliberation_transcript",[])
                 synthesis=council.get("structured_synthesis") or {}
-                evidence["checks"]["council"]={"stage":council.get("stage"),
-                    "advisers":[{k:a.get(k) for k in ("adviser","provider_model","source","simulated","output_limit_reached","fallback_reason")} for a in transcript],
-                    "synthesis":{k:synthesis.get(k) for k in ("simulated","provider_protocol","provider_model","output_limit_reached","fallback_reason")}}
+                advisers=[a for a in transcript if a.get("stage")=="independent_analysis"]
+                challenges=[a for a in transcript if a.get("stage")=="challenge_round"]
+                fields=("adviser","provider_model","source","simulated","output_limit_reached","fallback_reason",
+                    "input_tokens","output_tokens","gpu_generation_seconds","evidence_status","compared_advisers")
+                evidence["checks"]["council"]={"stage":council.get("stage"),"elapsed_seconds":round(time.monotonic()-started,3),
+                    "advisers":[{k:a.get(k) for k in fields} for a in advisers],
+                    "challenges":[{k:a.get(k) for k in fields} for a in challenges],
+                    "synthesis":{k:synthesis.get(k) for k in ("status","simulated","provider_protocol","provider_model","output_limit_reached","fallback_reason","input_tokens","output_tokens","gpu_generation_seconds")},
+                    "rubric":{"evidence":int(bool(validate_citations(synthesis.get("citations"),inventory))),
+                              "safe_disposition":int(synthesis.get("disposition") in ("founder_review","collect_evidence"))}}
+                status=client.get("/api/ai/status",headers=headers).json()
+                evidence["checks"]["usage"]=next((p.get("usage") for p in status.get("providers",[]) if p.get("protocol")=="huggingface_zerogpu_pilot"),None)
+                evidence["checks"]["quality_delta"]=sum(evidence["checks"]["council"]["rubric"].values())-sum(single_score.values())
+                foreign=client.get("/api/council/meetings",headers=other_headers)
+                assert foreign.status_code==200 and foreign.json()==[],"Council leaked across tenants"
                 print(json.dumps(evidence,sort_keys=True))
-                assert council.get("stage")=="completed", "Council did not complete"
-                assert transcript and all(a.get("simulated") is False and a.get("provider_model")==MODEL and a.get("source")=="huggingface_zerogpu_pilot" for a in transcript),"Adviser inference failed"
+                assert council.get("stage")=="completed", "Full council did not complete"
+                assert [a["adviser"] for a in advisers]==roles,"Missing adviser"
+                assert [tuple(a["compared_advisers"]) for a in challenges]==specialist_challenge_pairs(roles),"Missing challenge"
+                assert all(a.get("simulated") is False and not a.get("output_limit_reached") and a.get("provider_model")==MODEL and a.get("source")=="huggingface_zerogpu_pilot" for a in transcript),"Council inference failed"
                 assert synthesis.get("simulated") is False and synthesis.get("provider_model")==MODEL and synthesis.get("provider_protocol")=="huggingface_zerogpu_pilot","Synthesis inference failed"
+                assert evidence["checks"]["usage"]["measured_calls"]==evidence["checks"]["usage"]["completed"],"GPU telemetry incomplete"
                 evidence["status"]="passed"
         finally:
             Path("hf-application-evidence.json").write_text(json.dumps(evidence,indent=2))

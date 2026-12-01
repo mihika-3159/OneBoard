@@ -16,7 +16,7 @@ from apps.api.services.inference_stream import on_text
 from apps.api.services.inference_adapters import (OllamaAdapter, CompatibleAdapter, ProviderUnavailable, ProviderIdentityUnavailable,
     is_remote, verify_remote_capacity)
 from apps.api.services.generation_cache import GenerationCache
-from apps.api.services.hf_space_adapter import HFSpaceAdapter, MODEL as HF_PILOT_MODEL
+from apps.api.services.hf_space_adapter import HFSpaceAdapter, HFQuotaUnavailable, MODEL as HF_PILOT_MODEL
 
 from apps.api.services.inference_controls import CircuitOpen, ProviderCircuit, fit_prompt, retry_provider
 
@@ -262,7 +262,8 @@ class OllamaGateway:
         model: Optional[str] = None,
         task_type: str = "chat",
         format_json: bool = False,
-        cache_text: bool = False
+        cache_text: bool = False,
+        max_output_tokens: Optional[int] = None
     ) -> Dict[str, Any]:
         """Run bounded local server-side inference, with explicit fallback status.
 
@@ -278,6 +279,10 @@ class OllamaGateway:
             "stream": False,
             "options": {"num_predict": max(64,min(4096,settings.OLLAMA_MAX_JSON_OUTPUT_TOKENS if format_json else settings.OLLAMA_MAX_OUTPUT_TOKENS))},
         }
+        if max_output_tokens is not None:
+            if type(max_output_tokens) is not int or not 32<=max_output_tokens<=4096:
+                raise ValueError("Invalid request output limit")
+            payload["options"]["num_predict"]=min(payload["options"]["num_predict"],max_output_tokens)
         if system_prompt:
             payload["messages"].append({"role": "system", "content": system_prompt})
         payload["messages"].extend(messages)
@@ -353,15 +358,20 @@ class OllamaGateway:
                                 "output_limit_reached": data.get("done_reason") == "length",
                                 "duration_ms": int((time.monotonic() - start_time) * 1000),
                                 "provider_protocol": data.get("provider_protocol", "local_ollama"),
+                                "gpu_generation_seconds": data.get("gpu_generation_seconds"),
                             }
                             self._generation_cache.put(cache_key, result)
                             return result
+                    elif response.status_code == 429 and target_model == HF_PILOT_MODEL:
+                        reason = "hf_quota_or_rate_limit"
                     elif response.status_code == 404:
                         reason = "model_unavailable"
                     else:
                         reason = "provider_http_error"
                 except ProviderIdentityUnavailable:
                     reason = "model_identity_unverified"
+                except HFQuotaUnavailable:
+                    reason = "hf_quota_or_rate_limit"
                 except (_CapacityExceeded, ProviderUnavailable):
                     reason = "capacity_exceeded"
                 except TokenBudgetExceeded:

@@ -1,4 +1,5 @@
 from apps.api.services.inference_budget import inference_tenant
+from apps.api.core.config import settings
 from apps.api.services.untrusted_content import DATA_BOUNDARY, quoted_data
 from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
@@ -185,6 +186,24 @@ class CouncilEngine:
             meeting.checkpoint_at = datetime.utcnow()
             db.commit()
 
+        pilot=settings.HF_SPACE_PILOT
+        def pilot_options(limit):
+            return {"max_output_tokens":limit} if pilot else {}
+
+        def finish_partial(reason):
+            meeting.stage="partial"
+            meeting.deliberation_transcript=list(transcript)
+            meeting.structured_synthesis={"status":"review_required","execution_status":"partial",
+                "simulated":True,"fallback_reason":reason,"arguments":[],"citations":[],
+                "disposition":"collect_evidence","uncertainty":"high"}
+            meeting.synthesis_summary="Council stopped before completing all live AI stages. Review completed responses; no actions are available."
+            meeting.recommended_actions=[]
+            meeting.checkpoint_at=datetime.utcnow()
+            meeting.completed_at=datetime.utcnow()
+            db.commit()
+            db.refresh(meeting)
+            return meeting
+
         positions = {}
         for name in selected_advisers:
             role = COUNCIL_ROLES[name]
@@ -197,11 +216,11 @@ class CouncilEngine:
                         'Return one compact JSON object with keys position, evidence, forecast. '
                         'Example shape: {"position":"at most 80 words","evidence":["E1"],"forecast":null}. '
                         'Select only relevant evidence labels that actually appear in the inventory; use [] if none. '
-                        'Only if records support a measurable prospective forecast, optionally give forecast={"metric":"name","point":1,"lower":0,"upper":2,"confidence":0.8,"days":30}; '
-                        "otherwise use null. Label assumptions. Do not invent numeric targets."
+                        + ('Use at most 35 words and forecast:null. No invented targets.' if pilot else
+                         'Only if records support a measurable prospective forecast, optionally give forecast={"metric":"name","point":1,"lower":0,"upper":2,"confidence":0.8,"days":30}; otherwise use null. Label assumptions. Do not invent numeric targets.')
                     )}],
                     system_prompt=f"Act as {name}; use only supplied facts. "+DATA_BOUNDARY,
-                    format_json=True
+                    format_json=True, **pilot_options(160)
                 )
             simulated = bool(res.get("simulated", False))
             # The gateway's offline fallback contains canned Northstar Studio
@@ -221,6 +240,8 @@ class CouncilEngine:
                 "forecast_proposal": verified["forecast_proposal"] if verified else None,
                 "provider_model": res.get("model"),
                 "fallback_reason": res.get("fallback_reason"),
+                "input_tokens":res.get("input_tokens"),"output_tokens":res.get("output_tokens"),
+                "gpu_generation_seconds":res.get("gpu_generation_seconds"),
                 "evidence_status": verified["evidence_status"] if verified else "unsupported",
                 "adviser": name, "role": role["title"],
                 "department": role["department"], "stage": "independent_analysis",
@@ -230,6 +251,8 @@ class CouncilEngine:
                 "timestamp": datetime.utcnow().isoformat()
             })
             checkpoint("independent_analysis")
+            if pilot and (simulated or res.get("output_limit_reached")):
+                return finish_partial(res.get("fallback_reason") or "adviser_output_incomplete")
 
         disagreements = []
         challengers = [n for n in selected_advisers if n != "Chief of Staff"]
@@ -248,7 +271,8 @@ class CouncilEngine:
                         "otherwise say there is no demonstrated disagreement. "
                         "Do not invent a quote, source or target."
                     )}],
-                    system_prompt="Compare actual positions; do not impersonate advisers. "+DATA_BOUNDARY
+                    system_prompt="Compare actual positions; do not impersonate advisers. "+DATA_BOUNDARY,
+                    **pilot_options(96)
                 )
             simulated = bool(challenge.get("simulated", False))
             comparison = (
@@ -263,9 +287,14 @@ class CouncilEngine:
                 "output_limit_reached": bool(challenge.get("output_limit_reached")),
                 "source": "deterministic_fallback" if simulated else ("huggingface_zerogpu_pilot" if challenge.get("provider_protocol") == "huggingface_zerogpu_pilot" else "local_ollama_unverified"),
                 "compared_advisers": [first, second],
+                "provider_model":challenge.get("model"),"fallback_reason":challenge.get("fallback_reason"),
+                "input_tokens":challenge.get("input_tokens"),"output_tokens":challenge.get("output_tokens"),
+                "gpu_generation_seconds":challenge.get("gpu_generation_seconds"),
                 "timestamp": datetime.utcnow().isoformat()
             })
             checkpoint("challenge_round")
+            if pilot and (simulated or challenge.get("output_limit_reached")):
+                return finish_partial(challenge.get("fallback_reason") or "challenge_output_incomplete")
             challenge_summaries.append(f"{first} / {second}: {comparison[:800]}")
             if not simulated and comparison.strip():
                 disagreements.append(
@@ -305,15 +334,17 @@ class CouncilEngine:
                 messages=[{"role": "user", "content": (
                     f"Topic: {topic}\nRecorded facts: {facts}\n"
                     f"Actual adviser positions:\n{visible_positions}\n"
-                    f"Challenges: {'; '.join(challenge_summaries)[:600] if challenge_summaries else 'Not performed'}\n"
+                    f"Challenges: {chr(10).join(x[:180] for x in challenge_summaries) if pilot and challenge_summaries else ('; '.join(challenge_summaries)[:600] if challenge_summaries else 'Not performed')}\n"
                     f"{evidence_text}\nArgument evidence links: {quoted_data('argument_inventory',json.dumps(argument_links),1200)}\n"
                     'Return compact JSON with argument_ids and evidence arrays, e.g. {"argument_ids":["argument-1"],"evidence":["E1"]}. '
                     "Select only existing argument IDs with linked evidence labels from the supplied argument inventory. "
                     "If none qualify, return both arrays empty. No invented claims, numeric targets or consensus."
                 )}],
                 system_prompt="Synthesize the visible transcript, labelling assumptions. "+DATA_BOUNDARY,
-                format_json=True
+                format_json=True, **pilot_options(192)
             )
+        if pilot and (synthesis.get("simulated") or synthesis.get("output_limit_reached")):
+            return finish_partial(synthesis.get("fallback_reason") or "synthesis_output_incomplete")
         structured = synthesis_record(synthesis, transcript, inventory)
         if conflict_present:
             structured["disposition"] = "resolve_conflict"
@@ -322,6 +353,9 @@ class CouncilEngine:
         if synthesis.get("provider_protocol") == "huggingface_zerogpu_pilot":
             structured["provider_protocol"] = synthesis["provider_protocol"]
             structured["provider_model"] = synthesis.get("model")
+            structured["input_tokens"]=synthesis.get("input_tokens")
+            structured["output_tokens"]=synthesis.get("output_tokens")
+            structured["gpu_generation_seconds"]=synthesis.get("gpu_generation_seconds")
         structured["output_limit_reached"] = bool(synthesis.get("output_limit_reached"))
         structured["fallback_reason"] = synthesis.get("fallback_reason")
         meeting.structured_synthesis = structured

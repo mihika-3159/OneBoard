@@ -1,5 +1,6 @@
 import spaces
 import json
+import time
 import gradio as gr
 import torch
 from lmformatenforcer import JsonSchemaParser
@@ -28,7 +29,7 @@ def validate(raw):
 
 def duration(raw):
     _,limit,_=validate(raw)
-    return min(60,max(15,10+limit//12))
+    return min(60,max(15,8+limit//16))
 
 @spaces.GPU(duration=duration)
 def generate(raw):
@@ -49,8 +50,12 @@ def generate(raw):
     if structured:
         generation["prefix_allowed_tokens_fn"]=build_transformers_prefix_allowed_tokens_fn(
             tokenizer,JsonSchemaParser({"type":"object"}))
+    torch.cuda.synchronize()
+    started=time.monotonic()
     with torch.inference_mode():
         result=model.generate(**inputs,max_new_tokens=limit,do_sample=False,pad_token_id=tokenizer.eos_token_id,**generation)
+    torch.cuda.synchronize()
+    elapsed=time.monotonic()-started
     generated=result[0,length:]
     content=tokenizer.decode(generated,skip_special_tokens=True).strip()
     if not content:raise gr.Error("Empty completion")
@@ -59,7 +64,7 @@ def generate(raw):
             if not isinstance(json.loads(content),dict):raise ValueError()
         except ValueError:raise gr.Error("Model did not produce a JSON object") from None
     return {"model":MODEL,"revision":REVISION,"device":str(generated.device.type),"content":content,
-        "input_tokens":int(length),"output_tokens":int(generated.numel()),
+        "input_tokens":int(length),"output_tokens":int(generated.numel()),"gpu_generation_seconds":round(elapsed,4),
         "finish_reason":"length" if generated.numel()>=limit else "stop"}
 
 with gr.Blocks(title="OneBoard private inference pilot") as demo:

@@ -1,6 +1,8 @@
 """Opt-in synthetic pilot transport. Never logs prompts or credentials."""
 import json
 import re
+import time
+from math import isfinite
 from urllib.parse import urlsplit
 import httpx
 from apps.api.services.inference_adapters import ProviderUnavailable, ProviderIdentityUnavailable
@@ -9,6 +11,10 @@ MODEL="hf:Qwen/Qwen2.5-1.5B-Instruct"
 REVISION="775b11afaf83e0dc75bd5abaf90133e47b3ec082"
 MAX_OUTPUT=768
 MAX_BODY=262144
+
+class HFQuotaUnavailable(ProviderUnavailable):
+    pass
+
 
 class HFGenerationRejected(ProviderUnavailable):
     """The accepted remote event failed; never replay it automatically."""
@@ -26,6 +32,23 @@ class HFSpaceAdapter:
         self.origin=origin.rstrip("/")
         self._token=token
         self.verified=False
+        self._cooldown_until=0.0
+        self._attempts=0
+        self._completed=0
+        self._input_tokens=0
+        self._output_tokens=0
+        self._gpu_seconds=0.0
+        self._measured_calls=0
+
+    def usage(self):
+        return {"attempts":self._attempts,"completed":self._completed,"input_tokens":self._input_tokens,
+                "output_tokens":self._output_tokens,"gpu_generation_seconds":round(self._gpu_seconds,3),
+                "measured_calls":self._measured_calls,"cooldown_seconds":max(0,round(self._cooldown_until-time.monotonic()))}
+
+    def _cooldown(self,retry_after=None):
+        try: seconds=int(retry_after or 60)
+        except (ValueError,TypeError): seconds=60
+        self._cooldown_until=max(self._cooldown_until,time.monotonic()+max(15,min(seconds,86400)))
 
     def _client(self):
         return httpx.AsyncClient(timeout=httpx.Timeout(40,connect=5),follow_redirects=False,trust_env=False,
@@ -41,7 +64,8 @@ class HFSpaceAdapter:
         except (httpx.HTTPError,ValueError):
             ok=False
         return {"protocol":self.protocol,"status":"connected" if ok else "unavailable",
-                "models":[MODEL] if ok and self.verified else [],"gpu_inference_verified":self.verified and ok}
+                "models":[MODEL] if ok and self.verified and time.monotonic()>=self._cooldown_until else [],
+                "gpu_inference_verified":self.verified and ok,"usage_scope":"this_process_only","usage":self.usage()}
 
     async def send(self,client,origin,path,payload,emit):
         if path!="/api/chat" or payload.get("model")!=MODEL:
@@ -54,22 +78,33 @@ class HFSpaceAdapter:
         data=json.dumps({"messages":payload["messages"],"max_new_tokens":limit,
                          "json_mode":payload.get("format")=="json"},ensure_ascii=False)
         if len(data.encode())>32768:raise ProviderUnavailable("Pilot context limit")
+        if time.monotonic()<self._cooldown_until:
+            raise HFQuotaUnavailable("HF provider cooling down")
+        self._attempts+=1
         # Never replay an accepted event after a timeout or quota failure.
         try:
             async with self._client() as remote:
                 endpoint=origin+"/gradio_api/call/generate"
                 res=await remote.post(endpoint,json={"data":[data]})
+                if res.status_code==429:self._cooldown(res.headers.get('Retry-After'))
                 if res.status_code!=200:return httpx.Response(res.status_code)
                 event=res.json().get("event_id")
                 if not isinstance(event,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}",event):
                     raise ValueError("Invalid event identity")
                 async with remote.stream("GET",endpoint+"/"+event) as stream:
+                    if stream.status_code==429:self._cooldown(stream.headers.get('Retry-After'))
                     if stream.status_code!=200:return httpx.Response(stream.status_code)
                     kind=None
                     async for line in stream.aiter_lines():
                         if len(line)>MAX_BODY:raise ValueError("Oversized response")
                         if line.startswith("event:"):kind=line[6:].strip()
                         elif line.startswith("data:") and kind=="error":
+                            # Gradio may report quota errors inside SSE rather than
+                            # HTTP 429. Inspect only for classification; never log it.
+                            detail=line[5:].lower()
+                            if "quota" in detail or "rate limit" in detail:
+                                self._cooldown()
+                                raise HFQuotaUnavailable("HF quota unavailable")
                             raise HFGenerationRejected("HF inference event rejected")
                         elif line.startswith("data:") and kind=="complete":
                             values=json.loads(line[5:].strip())
@@ -88,9 +123,17 @@ class HFSpaceAdapter:
                             if payload.get("format")=="json" and not isinstance(json.loads(text),dict):
                                 raise ValueError("Invalid structured response")
                             self.verified=True
+                            self._completed+=1
+                            self._input_tokens+=inp
+                            self._output_tokens+=gen
+                            gpu=out.get('gpu_generation_seconds')
+                            if type(gpu) in (int,float) and isfinite(gpu) and 0<gpu<=120:
+                                self._gpu_seconds+=gpu
+                                self._measured_calls+=1
+                            else:gpu=None
                             if emit:await emit(text)
                             return httpx.Response(200,json={"model":MODEL,"message":{"content":text},"done":True,
-                                "done_reason":finish,"prompt_eval_count":inp,"eval_count":gen})
+                                "done_reason":finish,"prompt_eval_count":inp,"eval_count":gen,"gpu_generation_seconds":gpu})
         except (httpx.TransportError,ValueError,TypeError,AttributeError) as exc:
             raise ProviderUnavailable("HF pilot request failed") from exc
         raise ProviderUnavailable("HF event ended without a result")
