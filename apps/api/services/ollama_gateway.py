@@ -491,67 +491,12 @@ class OllamaGateway:
         system_prompt: Optional[str],
         format_json: bool
     ) -> str:
-        last_user_msg = ""
-        for m in reversed(messages):
-            if m.get("role") == "user":
-                last_user_msg = m.get("content", "")
-                break
-                
-        lower_prompt = (last_user_msg + " " + (system_prompt or "")).lower()
-
+        # An outage is a status, not a replacement inference engine.
+        # Never choose canned business advice or generated definitions.
         if format_json:
-            if "workflow" in lower_prompt or "automation" in lower_prompt:
-                return json.dumps({
-                    "name": "Overdue Invoices & Customer Follow-up",
-                    "description": "Triggered on scheduled intervals to audit open invoices, calculate balances, and draft reminders.",
-                    "trigger_type": "schedule",
-                    "trigger_config": {"cron": "0 9 * * 5", "description": "Every Friday at 9:00 AM"},
-                    "nodes": [
-                        {"id": "trigger_1", "type": "trigger", "position": {"x": 100, "y": 150}, "data": {"label": "Friday 9 AM Trigger", "source": "Schedule"}},
-                        {"id": "fetch_invoices", "type": "data_fetch", "position": {"x": 350, "y": 150}, "data": {"label": "Fetch Overdue Invoices", "connector": "demo_finance"}},
-                        {"id": "calculate_totals", "type": "calculate", "position": {"x": 600, "y": 150}, "data": {"label": "Calculate Total Outstanding", "formula": "sum(amount)"}},
-                        {"id": "approval_gate", "type": "approval", "position": {"x": 850, "y": 150}, "data": {"label": "Founder Approval Gate", "risk": "high"}},
-                        {"id": "send_notifications", "type": "action", "position": {"x": 1100, "y": 150}, "data": {"label": "Send Personalized Reminders", "channel": "email"}}
-                    ],
-                    "edges": [
-                        {"id": "e1", "source": "trigger_1", "target": "fetch_invoices"},
-                        {"id": "e2", "source": "fetch_invoices", "target": "calculate_totals"},
-                        {"id": "e3", "source": "calculate_totals", "target": "approval_gate"},
-                        {"id": "e4", "source": "approval_gate", "target": "send_notifications"}
-                    ],
-                    "validation": {"is_valid": True, "cycles_detected": False}
-                })
-            elif "custom agent" in lower_prompt or "agent studio" in lower_prompt or "role_title" in lower_prompt:
-                return json.dumps({
-                    "name": "Customer Onboarding Specialist",
-                    "role_title": "Onboarding & Activation Agent",
-                    "department": "Customer Success",
-                    "description": "Guides newly acquired SaaS customers through setup, detects stalling, and drafts welcome sequences.",
-                    "system_prompt": "You are the Customer Onboarding Specialist for Northstar Studio. Review new signups, check onboarding checklist completion, and draft tailored assistance.",
-                    "allowed_tools": ["read_customers", "check_onboarding_status", "draft_welcome_email"],
-                    "requires_approval_for": ["send_welcome_email"],
-                    "max_steps": 4
-                })
-            elif "deliberation" in lower_prompt or "boardroom" in lower_prompt:
-                return json.dumps({
-                    "recommendation": None,
-                    "reasoning": "Inference unavailable; no business evidence was evaluated.",
-                    "assumptions": [],
-                    "risks": [],
-                    "expected_impact": None,
-                    "dissenting_adviser": None,
-                    "dissenting_reason": None,
-                    "simulated": True,
-                    "status": "unavailable"
-                })
-            else:
-                return json.dumps({
-                    "status": "unavailable",
-                    "simulated": True,
-                    "analysis": "No model inference or structured business analysis occurred.",
-                    "findings": [],
-                    "recommended_action": None
-                })
+            return json.dumps({"status": "unavailable", "simulated": True,
+                               "analysis": "No model inference occurred.",
+                               "recommendation": None, "recommended_action": None})
 
         # No inference occurred. Never fabricate tenant-specific financial facts.
         return (
