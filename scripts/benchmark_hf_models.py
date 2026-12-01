@@ -13,7 +13,7 @@ from pathlib import Path
 from huggingface_hub import HfApi,CommitOperationAdd,hf_hub_download
 from apps.api.services.hf_space_adapter import HFSpaceAdapter,MODEL,REVISION,BENCHMARK_MODEL,BENCHMARK_REVISION
 from apps.api.services.untrusted_content import DATA_BOUNDARY
-from scripts.hf_quality_cases import CASES,score
+from scripts.hf_quality_cases import CASES,score,PROTOCOL
 from apps.api.services.hf_space_adapter import HFGenerationRejected,HFQuotaUnavailable
 from apps.api.services.inference_adapters import ProviderUnavailable
 
@@ -85,7 +85,7 @@ async def measure(origin,token,model,rows,cases=CASES):
         start=time.monotonic()
         try:
             result=await adapter.send(None,origin,"/api/chat",{"model":model,
-                "messages":[{"role":"system","content":DATA_BOUNDARY+" Return exactly one JSON object with the requested keys. Use only the supplied synthetic facts."},
+                "messages":[{"role":"system","content":DATA_BOUNDARY+" Interpret the supplied deterministic tool results. Do not perform arithmetic. Return exactly one JSON object with the requested keys. Use only the supplied synthetic facts."},
                             {"role":"user","content":prompt}],
                 "format":"json","options":{"num_predict":128}},None)
             if result.status_code!=200:
@@ -116,7 +116,6 @@ async def measure(origin,token,model,rows,cases=CASES):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--restore",action="store_true")
-    parser.add_argument("--resume-original",type=Path)
     args=parser.parse_args()
     token=os.environ.get("HF_SPACE_DEPLOY_TOKEN")
     if not token:raise SystemExit("Authorized repository secret missing")
@@ -126,29 +125,15 @@ def main():
         print("Baseline source and running private ZeroGPU runtime restored:",origin)
         return
     evidence={"synthetic_only":True,"baseline_retained":False,"models":{},
-              "protocol":"generic_json_v1_fail_fast","quota_note":"Measured generation time, not account quota"}
+              "protocol":PROTOCOL,"quota_note":"Measured generation time, not account quota"}
     try:
         origin=restore(api,token)
-        if args.resume_original:
-            from scripts.resume_hf_comparison import load_original,combine_usage
-            previous=load_original(args.resume_original)
-            evidence["resumed_from"]={"run":46608279483,"commit":"016e07566c7a26d6833f429cacc85bf71c8bf5b8",
-                                      "artifact":15467168112,"separate_sessions":True}
-            evidence["models"]=previous
         for model in (MODEL,BENCHMARK_MODEL):
-            report=evidence["models"].setdefault(model,{"cases":[]})
-            completed={row["case"] for row in report["cases"] if row["status"]=="complete"}
-            pending=tuple(case for case in CASES if case[0] not in completed)
-            if pending:
-                if model==BENCHMARK_MODEL:
-                    origin=upload(api,benchmark_source(model))
-                new_rows=[]
-                new_usage=asyncio.run(measure(origin,token,model,new_rows,pending))
-                report["cases"].extend(new_rows)
-                if args.resume_original:
-                    report["usage"]=combine_usage(report.get("usage",{}),new_usage)
-                else:
-                    report["usage"]=new_usage
+            if model==BENCHMARK_MODEL:
+                origin=upload(api,benchmark_source(model))
+            report={"cases":[]}
+            evidence["models"][model]=report
+            report["usage"]=asyncio.run(measure(origin,token,model,report["cases"]))
             report["score"]=sum(x.get("score",0) for x in report["cases"])
             report["possible"]=sum(len(expected) for _,_,expected in CASES)
             report["complete"]=len(report["cases"])==len(CASES) and all(x["status"]=="complete" for x in report["cases"])
