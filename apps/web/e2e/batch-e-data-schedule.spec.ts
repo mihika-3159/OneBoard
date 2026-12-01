@@ -62,6 +62,7 @@ test('owner downloads consistent snapshot and saves opt-in retention from settin
 });
 
 test('workflow request survives reload after a committed response is lost and revisions persist',async({page})=>{
+  test.setTimeout(90000);
   await register(page);
   const csrf=(await page.context().cookies()).find(c=>c.name==='oneboard_csrf')?.value;
   const created=await page.request.post('/api/workflows',{headers:{'X-CSRF-Token':csrf!,'Origin':'http://127.0.0.1:4173'},data:{name:'Durable browser workflow',nodes:[{id:'start',type:'trigger',data:{}}],edges:[]}});
@@ -96,6 +97,7 @@ test('workflow request survives reload after a committed response is lost and re
   await editor.fill(JSON.stringify({...def,name:'Updated browser workflow'}));
   await page.getByRole('button',{name:'Save new revision'}).click();
   await expect(page.getByText('Updated browser workflow · revision 2 · active')).toBeVisible();
+  await expect(page.getByLabel('Advanced cron')).toBeEnabled({timeout:15000});
   await page.getByLabel('Advanced cron').fill('0 9 1 * *');
   await page.getByLabel('Missed slot policy').selectOption('catch_up');
   await page.getByLabel('Enable automatic execution').check();

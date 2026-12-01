@@ -222,7 +222,7 @@ class CouncilEngine:
                 "department": role["department"], "stage": "independent_analysis",
                 "content": content, "simulated": simulated,
                 "output_limit_reached": bool(res.get("output_limit_reached")),
-                "source": "deterministic_fallback" if simulated else "local_ollama_unverified",
+                "source": "deterministic_fallback" if simulated else ("huggingface_zerogpu_pilot" if res.get("provider_protocol") == "huggingface_zerogpu_pilot" else "local_ollama_unverified"),
                 "timestamp": datetime.utcnow().isoformat()
             })
             checkpoint("independent_analysis")
@@ -257,7 +257,7 @@ class CouncilEngine:
                 "department": "Executive Office", "stage": "challenge_round",
                 "content": comparison, "simulated": simulated,
                 "output_limit_reached": bool(challenge.get("output_limit_reached")),
-                "source": "deterministic_fallback" if simulated else "local_ollama_unverified",
+                "source": "deterministic_fallback" if simulated else ("huggingface_zerogpu_pilot" if challenge.get("provider_protocol") == "huggingface_zerogpu_pilot" else "local_ollama_unverified"),
                 "compared_advisers": [first, second],
                 "timestamp": datetime.utcnow().isoformat()
             })
@@ -313,6 +313,9 @@ class CouncilEngine:
             structured["disposition"] = "resolve_conflict"
             structured["uncertainty"] = "high"
         structured["simulated"] = bool(synthesis.get("simulated"))
+        if synthesis.get("provider_protocol") == "huggingface_zerogpu_pilot":
+            structured["provider_protocol"] = synthesis["provider_protocol"]
+            structured["provider_model"] = synthesis.get("model")
         structured["output_limit_reached"] = bool(synthesis.get("output_limit_reached"))
         structured["fallback_reason"] = synthesis.get("fallback_reason")
         meeting.structured_synthesis = structured

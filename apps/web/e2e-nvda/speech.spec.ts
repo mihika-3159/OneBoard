@@ -6,17 +6,21 @@ test('native NVDA announces OneBoard login, navigation and dialog controls',asyn
  const evidence:{screenReader:string;version:unknown;browser:string;checks:{label:string;phrases:string[]}[]}={screenReader:'NVDA',version:null,browser:browser.version(),checks:[]};
  let started=false;
  try{
-  await nvda.start();started=true;evidence.version=nvda.version;
+  await nvda.start({capture:'initial'});started=true;evidence.version=nvda.version;
   await page.goto('/');
   await expect(page.getByText('Founder Login')).toBeVisible();
   await page.bringToFront();
   async function speech(label:string,control:ReturnType<typeof page.locator>,pattern:RegExp){
-   await nvda.clearSpokenPhraseLog();
-   // Actual OS accessibility focus, not a DOM accessibility-tree substitute.
+   await page.bringToFront();
    await control.focus();
    await expect(control).toBeFocused();
-   await expect.poll(async()=> (await nvda.spokenPhraseLog()).join(' '),{timeout:15000}).toMatch(pattern);
-   evidence.checks.push({label,phrases:await nvda.spokenPhraseLog()});
+   await nvda.clearSpokenPhraseLog();
+   // Request NVDA's actual focused-object announcement using its OS command.
+   // DOM focus alone does not necessarily produce a Guidepup capture.
+   await nvda.press('Insert+Tab');
+   const phrases=await nvda.spokenPhraseLog();
+   evidence.checks.push({label,phrases});
+   expect(phrases.join(' ')).toMatch(pattern);
   }
   await speech('email',page.getByLabel('Founder Email'),/Founder Email/i);
   await speech('password',page.getByLabel('Password',{exact:true}),/Password/i);

@@ -272,10 +272,10 @@ export const WorkflowStudioTab: React.FC = () => {
             <input aria-label="IANA timezone" className="block bg-slate-900 border rounded p-2 text-white" value={scheduleZone} onChange={e=>setScheduleZone(e.target.value)} disabled={!scheduleLoaded||scheduleBusy}/>
           </label>
           <label className="space-y-1">Advanced five-field cron (optional)
-            <input aria-label="Advanced cron" className="block bg-slate-900 border rounded p-2" placeholder="0 9 1 * *" value={advancedCron} onChange={e=>setAdvancedCron(e.target.value)}/>
+            <input aria-label="Advanced cron" className="block bg-slate-900 border rounded p-2" placeholder="0 9 1 * *" value={advancedCron} onChange={e=>setAdvancedCron(e.target.value)} disabled={!scheduleLoaded||scheduleBusy}/>
           </label>
           <label className="space-y-1">Missed slots
-            <select aria-label="Missed slot policy" className="block bg-slate-900 border rounded p-2" value={missedPolicy} onChange={e=>setMissedPolicy(e.target.value)}>
+            <select aria-label="Missed slot policy" className="block bg-slate-900 border rounded p-2" value={missedPolicy} onChange={e=>setMissedPolicy(e.target.value)} disabled={!scheduleLoaded||scheduleBusy}>
               <option value="coalesce">Coalesce</option><option value="skip">Skip</option><option value="catch_up">Catch up one per pass</option>
             </select>
           </label>

@@ -11,7 +11,9 @@ test('new real workspace Operations tab displays zero records, not fictional cus
   await page.getByPlaceholder('e.g. Apex SaaS Labs').fill('No Demo Data Business');
   await page.getByPlaceholder('founder@example.com').fill('batch-a-' + randomUUID() + '@example.test');
   await page.locator('input[type=password]').fill('TestPassword123!');
-  await page.getByRole('button', { name: 'Create Workspace & Sign In' }).click();
+  const [registered]=await Promise.all([page.waitForResponse(response=>response.url().endsWith('/api/auth/register')&&response.request().method()==='POST'),page.getByRole('button',{name:'Create Workspace & Sign In'}).click()]);
+  expect(registered.status()).toBe(201);
+  await expect(page.getByRole('navigation',{name:'Workspace sections'})).toBeVisible({timeout:15000});
   await expect(page.getByText('Batch A Founder')).toBeVisible();
 
   const nav = page.getByRole('complementary').locator('nav button');
