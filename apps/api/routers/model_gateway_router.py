@@ -3,6 +3,8 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from typing import Optional, List
 import time
+import json
+from apps.api.services.calculation_tools import operands_for, render_model_result
 from apps.api.services.inference_budget import inference_tenant
 from apps.api.core.database import get_db
 from apps.api.services.tenant_resource_budget import consume_tenant_budget
@@ -181,18 +183,67 @@ async def handle_founder_command(
         "financial health when the underlying records are incomplete."
     )
 
+    # Only authenticated, validated facts enter the calculation environment.
+    # Explicit request literals are assumptions, never recorded business facts.
+    facts = {"critical_commitments": len(critical_commitments), "pending_tasks": len(tasks)}
+    labels = {"critical_commitments": "Critical commitments", "pending_tasks": "Pending tasks"}
+    if data_status == "recorded":
+        exact = financials["exact_amounts"]
+        facts.update({"mrr": exact["mrr"], "monthly_burn": exact["monthly_burn"],
+                      "cash_balance": exact["cash_balance"], "overdue_receivables": exact["overdue_receivables"],
+                      "net_burn": financials["net_burn"], "runway_months": financials["runway_months"],
+                      "customer_count": financials["active_customers_count"],
+                      "invoice_count": financials["overdue_invoices_count"]})
+        labels.update({key: f"{label} ({currency})" for key,label in (
+            ("mrr","Monthly recurring revenue"),("monthly_burn","Monthly recurring expenses"),
+            ("cash_balance","Cash balance"),("overdue_receivables","Overdue receivables"),("net_burn","Net monthly burn"))})
+        labels.update({"runway_months":"Cash runway (months)","customer_count":"Active customer records",
+                       "invoice_count":"Overdue invoices"})
+    operands = operands_for(req.command, facts)
+    context += ("\nAvailable calculator operands (explicit input assumptions use input_N): "
+                + json.dumps({k: str(v) for k,v in operands.items()})
+                + "\nSelect only relevant recorded fact keys from "
+                + json.dumps([key for key in labels if key in operands])
+                + '. Return exactly {"analysis":"qualitative advice without numbers","facts":[],"calculations":[]}. '
+                'For a requested calculation, include {"expression":"operand_name / operand_name"} in calculations. '
+                'Use only listed operand names, parentheses and arithmetic operators. Do not return computed values, '
+                'write numeric literals in analysis, or fabricate missing operands. The server evaluates expressions.')
     profile = _business_model_profile(db, biz_id)
     with inference_tenant(current_user.business_id):
         res = await run_request_inference(request, ollama_gateway.chat_complete(
             messages=[{"role": "user", "content": context}],
             system_prompt="You are OneBoard Founder Command Center. "+DATA_BOUNDARY,
-            model=ollama_gateway.get_model_for_task(profile=profile)
+            model=ollama_gateway.get_model_for_task(profile=profile),
+            format_json=True
         ))
     is_simulated = res.get("simulated", False)
+    numeric_result = None
+    analysis_status = "unavailable"
+    response_text = "Inference unavailable; no recommendation was generated."
+    if not is_simulated and not res.get("output_limit_reached"):
+        try:
+            numeric_result = render_model_result(res.get("content"), operands, labels)
+            response_text = numeric_result["analysis"]
+            if numeric_result["facts"] or numeric_result["calculations"]:
+                response_text += "\n\nDeterministic tool results (recorded facts are not independently verified):"
+            for fact in numeric_result["facts"]:
+                response_text += f"\n{fact['label']}: {fact['value']}"
+            for result in numeric_result["calculations"]:
+                inputs = ", ".join(f"{k}={v}" for k,v in result["operands"].items())
+                response_text += f"\n{result['expression']} = {result['value']} (inputs: {inputs})"
+            analysis_status = "completed"
+        except ValueError:
+            response_text = "Model output did not satisfy the calculation boundary. No generated advice or calculation was accepted."
+            analysis_status = "invalid_model_output"
+    elif res.get("output_limit_reached"):
+        response_text = "Model output was incomplete; no generated advice or calculation was accepted."
+        analysis_status = "incomplete"
     
     return {
         "command": req.command,
-        "response": (("[Output limit reached; incomplete response] " if res.get("output_limit_reached") else "") + (res.get("content") or "")),
+        "response": response_text,
+        "analysis_status": analysis_status,
+        "deterministic_tool_results": numeric_result,
         "output_limit_reached": bool(res.get("output_limit_reached")),
         "model": res.get("model"),
         "simulated": is_simulated,
@@ -225,5 +276,5 @@ async def stream_founder_command(
     async def command():
         return await handle_founder_command(req, current_user, db)
 
-    return StreamingResponse(stream_events(command), media_type="application/x-ndjson",
+    return StreamingResponse(stream_events(command, expose_text=False), media_type="application/x-ndjson",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
