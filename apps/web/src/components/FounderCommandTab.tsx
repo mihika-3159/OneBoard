@@ -9,7 +9,7 @@ export const FounderCommandTab: React.FC = () => {
     {
       role: 'os',
       content:
-        'Welcome to the Founder Command Center. I coordinate Northstar Studio across your CRM, financial ledger, documents, and active commitments. What strategic or operational objective would you like to review?',
+        'Welcome to the Founder Command Center. Ask about your recorded business information, or request a calculation. What strategic or operational objective would you like to review?',
     },
   ]);
 
@@ -43,7 +43,7 @@ export const FounderCommandTab: React.FC = () => {
         ...prev,
         {
           role: 'os',
-          content: res.response || 'Command executed.',
+          content: res.response || 'No validated response was returned.',
           model: res.model,
           simulated: res.simulated,
         },
@@ -128,7 +128,7 @@ export const FounderCommandTab: React.FC = () => {
                   <span>Model: {m.model}</span>
                   {m.simulated && (
                     <span className="text-amber-400/80 bg-amber-400/10 px-1.5 py-0.5 rounded border border-amber-400/20">
-                      local simulator
+                      inference unavailable
                     </span>
                   )}
                 </div>
