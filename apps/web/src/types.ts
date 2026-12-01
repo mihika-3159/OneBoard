@@ -73,7 +73,7 @@ export interface CouncilMeeting {
   advisers_present: string[];
   deliberation_transcript: DeliberationTranscriptItem[];
   synthesis_summary?: string;
-  structured_synthesis?: {status:string; disposition:string; uncertainty:string; arguments:{id:string;adviser:string;quote:string}[]; citations:{id:string;quote:string;source:string}[]};
+  structured_synthesis?: {approval_available?:boolean; recommendation_source?:string; status:string; disposition:string; uncertainty:string; arguments:{id:string;adviser:string;quote:string}[]; citations:{id:string;quote:string;source:string}[]};
   areas_of_agreement: string[];
   areas_of_disagreement: string[];
   recommended_actions: { title: string; owner: string; priority: string }[];
