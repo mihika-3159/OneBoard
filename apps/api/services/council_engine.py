@@ -150,13 +150,10 @@ class CouncilEngine:
             f"independently verified={financials['financial_data_verified']}; "
             f"data quality warnings={len(financials['financial_data_issues'])}."
         )
-        if financials["financial_data_status"] == "needs_review":
-            facts = (
-                "WARNING: FINANCIAL INPUTS FAILED VALIDATION. The numbers "
-                "below are partial/unreconciled and MUST NOT support numeric "
-                "recommendations or a claim of financial health. "
-                "Request correction of the underlying records. " + facts
-            )
+        if financials["financial_data_status"] != "recorded":
+            facts = ("Financial records are not usable for calculations: "
+                     + financials["financial_data_status"]
+                     + ". Numerical figures are withheld until valid records are available.")
         meeting = CouncilMeeting(
             business_id=business_id, title=title, meeting_type=meeting_type,
             topic=topic, advisers_present=selected_advisers, stage="deliberating",
@@ -217,7 +214,7 @@ class CouncilEngine:
                         'Example shape: {"position":"at most 80 words","evidence":["E1"],"forecast":null}. '
                         'Select only relevant evidence labels that actually appear in the inventory; use [] if none. '
                         + ('Use at most 35 words. ' if pilot else 'Use at most 80 words. ')
-                        + 'Give a qualitative recommended action as position. Set forecast:null. Numerical forecasts require the deterministic forecast tool; do not calculate or invent figures.'
+                        + 'Give a qualitative recommended action as position without numerical literals; cite evidence labels instead. Set forecast:null. Numerical forecasts require the deterministic forecast tool; do not calculate or invent figures.'
                     )}],
                     system_prompt=f"Act as {name}; use only supplied facts. "+DATA_BOUNDARY,
                     format_json=True, **pilot_options(160)
@@ -228,11 +225,15 @@ class CouncilEngine:
             content = (
                 f"No LLM analysis available for '{topic}'. "
                 f"Available financial facts: {facts}"
-                if simulated else (res.get("content") or "No adviser response returned.")
+                if simulated else "No schema-valid adviser position was accepted."
             )
             verified = adviser_record(res, inventory)
             if verified:
                 content = verified["position"]
+            elif not simulated and res.get("content") and not res["content"].lstrip().startswith("{") and not any(ch.isnumeric() for ch in res["content"]):
+                # Genuine qualitative text without valid citations cannot
+                # produce an actionable recommendation.
+                content = res["content"][:1000]
             positions[name] = content
             transcript.append({
                 "argument_id": f"argument-{len(transcript)+1}",
@@ -269,7 +270,7 @@ class CouncilEngine:
                         f"{second} position: {quoted_data('adviser_position',positions[second],1500)}\\n"
                         "In at most 70 words, identify a specific tension only if the positions support one; "
                         "otherwise say there is no demonstrated disagreement. "
-                        "Do not invent a quote, source or target."
+                        "Do not invent a quote, source or target. Use qualitative language without numerical literals."
                     )}],
                     system_prompt="Compare actual positions; do not impersonate advisers. "+DATA_BOUNDARY,
                     **pilot_options(96)
@@ -280,6 +281,8 @@ class CouncilEngine:
                 "No independent challenge was generated."
                 if simulated else (challenge.get("content") or "No challenge returned.")
             )
+            if not simulated and any(ch.isnumeric() for ch in comparison):
+                comparison = "Model comparison withheld because it contained numerical claims; inspect the cited records."
             transcript.append({
                 "adviser": "Council facilitator", "role": "Position comparison",
                 "department": "Executive Office", "stage": "challenge_round",
