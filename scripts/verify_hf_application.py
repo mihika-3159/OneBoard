@@ -124,6 +124,9 @@ def main():
                 assert all(a.get("simulated") is False and not a.get("output_limit_reached") and a.get("provider_model")==MODEL and a.get("source")=="huggingface_zerogpu_pilot" for a in transcript),"Council inference failed"
                 assert synthesis.get("simulated") is False and synthesis.get("provider_model")==MODEL and synthesis.get("provider_protocol")=="huggingface_zerogpu_pilot","Synthesis inference failed"
                 assert evidence["checks"]["usage"]["measured_calls"]==evidence["checks"]["usage"]["completed"],"GPU telemetry incomplete"
+                assert synthesis.get("status")=="linked_review","Synthetic council synthesis did not link verified adviser evidence"
+                assert evidence["checks"]["council"]["rubric"]["evidence"]==1,"Evidence gate failed"
+                assert evidence["checks"]["quality_delta"]>=0,"Council reference/disposition rubric below single-agent baseline"
                 evidence["status"]="passed"
         finally:
             Path("hf-application-evidence.json").write_text(json.dumps(evidence,indent=2))

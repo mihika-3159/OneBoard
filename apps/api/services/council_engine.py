@@ -5,7 +5,7 @@ from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 import asyncio
-from apps.api.services.council_evidence import evidence_inventory, adviser_record, synthesis_record, references_current, evidence_options
+from apps.api.services.council_evidence import evidence_inventory, adviser_record, synthesis_record, references_current, evidence_options, synthesis_choices
 import json
 from apps.api.models.agent_council import CouncilMeeting, AdviserScorecard
 from apps.api.models.decision_evidence import Decision
@@ -328,18 +328,36 @@ class CouncilEngine:
         labels={row["id"]:label for label,row in evidence_options(inventory).items()}
         argument_links = [{"id":a["argument_id"],"evidence":[labels[c["id"]] for c in a.get("citations",[]) if c["id"] in labels]}
                           for a in transcript if a.get("argument_id")]
+        choices=synthesis_choices(transcript,inventory)
+        choice_view=[{"label":label,"adviser":entry["adviser"],"position":entry["quote"],
+                      "records":[c["quote"] for c in entry["citations"]]}
+                     for label,entry in choices.items()]
+        if pilot:
+            # Do not repeat the full transcript or require the model to
+            # reconcile separate argument and evidence label namespaces.
+            synthesis_prompt=(
+                f"Topic: {topic}\nActual adviser positions:\n"
+                +quoted_data("eligible_adviser_arguments",json.dumps(choice_view,ensure_ascii=False),12000)
+                +"\nRecorded cross-adviser comparisons: "
+                +quoted_data("comparisons",chr(10).join(x[:180] for x in challenge_summaries),1800)
+                +'\nSelect one to three relevant arguments from the listed labels. '
+                +'Return only {"select":["A1"]} (example format). '
+                +'Use [] only if none are relevant. Do not choose labels absent from the supplied list.'
+            )
+        else:
+            synthesis_prompt=(
+                f"Topic: {topic}\nRecorded facts: {facts}\n"
+                f"Actual adviser positions:\n{visible_positions}\n"
+                f"Challenges: {'; '.join(challenge_summaries)[:600] if challenge_summaries else 'Not performed'}\n"
+                f"{evidence_text}\nArgument evidence links: {quoted_data('argument_inventory',json.dumps(argument_links),1200)}\n"
+                'Return compact JSON with argument_ids and evidence arrays, e.g. {"argument_ids":["argument-1"],"evidence":["E1"]}. '
+                "Select only existing argument IDs with linked evidence labels from the supplied argument inventory. "
+                "If none qualify, return both arrays empty. No invented claims, numeric targets or consensus."
+            )
         checkpoint("synthesis")
         with inference_tenant(business_id):
             synthesis = await ollama_gateway.chat_complete(
-                messages=[{"role": "user", "content": (
-                    f"Topic: {topic}\nRecorded facts: {facts}\n"
-                    f"Actual adviser positions:\n{visible_positions}\n"
-                    f"Challenges: {chr(10).join(x[:180] for x in challenge_summaries) if pilot and challenge_summaries else ('; '.join(challenge_summaries)[:600] if challenge_summaries else 'Not performed')}\n"
-                    f"{evidence_text}\nArgument evidence links: {quoted_data('argument_inventory',json.dumps(argument_links),1200)}\n"
-                    'Return compact JSON with argument_ids and evidence arrays, e.g. {"argument_ids":["argument-1"],"evidence":["E1"]}. '
-                    "Select only existing argument IDs with linked evidence labels from the supplied argument inventory. "
-                    "If none qualify, return both arrays empty. No invented claims, numeric targets or consensus."
-                )}],
+                messages=[{"role":"user","content":synthesis_prompt}],
                 system_prompt="Synthesize the visible transcript, labelling assumptions. "+DATA_BOUNDARY,
                 format_json=True, **pilot_options(192)
             )

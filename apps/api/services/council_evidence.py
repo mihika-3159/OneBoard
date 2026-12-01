@@ -147,6 +147,28 @@ def adviser_record(result, inventory):
             "evidence_status": "reference_verified_not_claim_verified" if refs else "unsupported"}
 
 
+def synthesis_choices(transcript, inventory):
+    """List only eligible, complete adviser arguments with verified references.
+
+    Short labels are ephemeral; persisted arguments retain original IDs.
+    """
+    choices={}
+    for entry in transcript:
+        if (entry.get("stage")!="independent_analysis" or entry.get("simulated")
+                or entry.get("output_limit_reached")
+                or entry.get("evidence_status")!="reference_verified_not_claim_verified"):
+            continue
+        ref=entry.get("argument_id")
+        content=entry.get("content")
+        if not isinstance(ref,str) or not isinstance(content,str) or not 8<=len(content)<=1000:
+            continue
+        verified=validate_citations(entry.get("citations"),inventory)
+        if not verified:
+            continue
+        choices[f"A{len(choices)+1}"]={"id":ref,"adviser":entry["adviser"],"quote":content[:300],"citations":verified}
+    return choices
+
+
 def synthesis_record(result, transcript, inventory):
     """Accept only extractive links to actual adviser arguments and records.
 
@@ -162,6 +184,25 @@ def synthesis_record(result, transcript, inventory):
     obj = parse_object(result.get("content"))
     if not obj:
         return default
+    # The compact selection protocol does not ask the model to reproduce
+    # evidence labels a second time. Every returned citation belongs to an
+    # explicitly selected, already-validated adviser argument.
+    if "select" in obj:
+        choices=synthesis_choices(transcript,inventory)
+        keys=obj["select"]
+        if (set(obj)!={"select"} or not isinstance(keys,list) or not 1<=len(keys)<=3
+                or any(not isinstance(k,str) or k not in choices for k in keys)
+                or len(set(keys))!=len(keys)):
+            return default
+        chosen=[choices[k] for k in keys]
+        refs={}
+        for entry in chosen:
+            for citation in entry["citations"]:
+                refs.setdefault(citation["id"],citation)
+        if len(refs)>8:
+            return default
+        obj={"arguments":[{"id":entry["id"],"quote":entry["quote"]} for entry in chosen],
+             "citations":[{"id":v["id"],"quote":v["quote"]} for v in refs.values()]}
     # Extractive selection protocol: the model chooses IDs, the server
     # copies only already-validated adviser text and tenant record text.
     if "argument_ids" in obj:

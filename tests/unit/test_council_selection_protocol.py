@@ -29,3 +29,21 @@ def test_selection_synthesis_requires_links_to_validated_adviser():
                 {"argument_ids":["argument-1"],"evidence":[]}):
         assert synthesis_record(output(bad),transcript,INV)["status"]=="review_required"
     assert adviser_record(output({"position":"Invented link","evidence":["E9"]}),INV) is None
+
+def test_compact_synthesis_selects_only_verified_live_arguments():
+    from apps.api.services.council_evidence import synthesis_choices
+    first=adviser_record(output({"position":"Investigate recorded onboarding delays.","evidence":["E1"]}),INV)
+    second=adviser_record(output({"position":"Review recorded pricing before change.","evidence":["E2"]}),INV)
+    transcript=[{"argument_id":"argument-1","stage":"independent_analysis","adviser":"Strategy Adviser","content":first["position"],**first},
+                {"argument_id":"argument-2","stage":"independent_analysis","adviser":"Finance Adviser","content":second["position"],**second,"simulated":True},
+                {"argument_id":"argument-3","stage":"independent_analysis","adviser":"Operations Adviser","content":second["position"],**second}]
+    assert list(synthesis_choices(transcript,INV))==["A1","A2"]
+    valid=synthesis_record(output({"select":["A1","A2"]}),transcript,INV)
+    assert valid["status"]=="linked_review"
+    assert [a["id"] for a in valid["arguments"]]==["argument-1","argument-3"]
+    assert {c["id"] for c in valid["citations"]}==set(INV)
+    for bad in ({"select":["A3"]},{"select":["A1","A1"]},{"select":[]},{"select":["A1"],"evidence":["E2"]}):
+        assert synthesis_record(output(bad),transcript,INV)["status"]=="review_required"
+    forged=[{**transcript[0],"citations":[{"id":"evidence:real-id","quote":"not in the original evidence"}]}]
+    assert synthesis_choices(forged,INV)=={}
+    assert synthesis_record(output({"select":["A1"]}),forged,INV)["status"]=="review_required"
