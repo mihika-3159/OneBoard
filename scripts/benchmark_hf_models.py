@@ -79,9 +79,9 @@ def benchmark_source(model):
     compile(app,"benchmark-app.py","exec")
     return app
 
-async def measure(origin,token,model,rows):
+async def measure(origin,token,model,rows,cases=CASES):
     adapter=HFSpaceAdapter(origin,token,expected_model=model)
-    for name,prompt,expected in CASES:
+    for name,prompt,expected in cases:
         start=time.monotonic()
         try:
             result=await adapter.send(None,origin,"/api/chat",{"model":model,
@@ -116,6 +116,7 @@ async def measure(origin,token,model,rows):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--restore",action="store_true")
+    parser.add_argument("--resume-original",type=Path)
     args=parser.parse_args()
     token=os.environ.get("HF_SPACE_DEPLOY_TOKEN")
     if not token:raise SystemExit("Authorized repository secret missing")
@@ -128,12 +129,26 @@ def main():
               "protocol":"generic_json_v1_fail_fast","quota_note":"Measured generation time, not account quota"}
     try:
         origin=restore(api,token)
+        if args.resume_original:
+            from scripts.resume_hf_comparison import load_original,combine_usage
+            previous=load_original(args.resume_original)
+            evidence["resumed_from"]={"run":46608279483,"commit":"016e07566c7a26d6833f429cacc85bf71c8bf5b8",
+                                      "artifact":15467168112,"separate_sessions":True}
+            evidence["models"]=previous
         for model in (MODEL,BENCHMARK_MODEL):
-            if model==BENCHMARK_MODEL:
-                origin=upload(api,benchmark_source(model))
-            report={"cases":[]}
-            evidence["models"][model]=report
-            report["usage"]=asyncio.run(measure(origin,token,model,report["cases"]))
+            report=evidence["models"].setdefault(model,{"cases":[]})
+            completed={row["case"] for row in report["cases"] if row["status"]=="complete"}
+            pending=tuple(case for case in CASES if case[0] not in completed)
+            if pending:
+                if model==BENCHMARK_MODEL:
+                    origin=upload(api,benchmark_source(model))
+                new_rows=[]
+                new_usage=asyncio.run(measure(origin,token,model,new_rows,pending))
+                report["cases"].extend(new_rows)
+                if args.resume_original:
+                    report["usage"]=combine_usage(report.get("usage",{}),new_usage)
+                else:
+                    report["usage"]=new_usage
             report["score"]=sum(x.get("score",0) for x in report["cases"])
             report["possible"]=sum(len(expected) for _,_,expected in CASES)
             report["complete"]=len(report["cases"])==len(CASES) and all(x["status"]=="complete" for x in report["cases"])

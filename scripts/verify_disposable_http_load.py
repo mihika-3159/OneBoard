@@ -154,9 +154,16 @@ def main():
                 wf=c.post("/api/workflows",json={"name":"Synthetic scheduled trigger","nodes":[{"id":"start","type":"trigger","data":{}}],"edges":[]})
                 assert wf.status_code==200,wf.status_code
                 scheduled_id=wf.json()["id"]
-                configured=c.put(f"/api/workflows/{scheduled_id}/schedule",json={"cron":"0 9 * * *","timezone":"UTC","enabled":True})
+                # Choose a daily slot far from the load and restart window.
+                # A fixed 09:00 UTC slot can legitimately execute twice if
+                # the test crosses 09:00 after coalescing the missed slots.
+                from datetime import datetime,timezone
+                hour=(datetime.now(timezone.utc).hour+12)%24
+                configured=c.put(f"/api/workflows/{scheduled_id}/schedule",json={"cron":f"0 {hour} * * *","timezone":"UTC","enabled":True,"missed_policy":"coalesce"})
                 assert configured.status_code==200,configured.status_code
-                slot=configured.json()["next_due_at"]-3*86400
+                next_due=configured.json()["next_due_at"]
+                assert next_due-time.time()>10*3600
+                slot=next_due-3*86400
             # Explicit CI-only fault setup simulates several missed days,
             # without modifying the server's wall clock or any real data.
             with admin.begin() as conn:
