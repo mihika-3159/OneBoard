@@ -12,7 +12,8 @@ test('native NVDA announces OneBoard login, navigation and dialog controls',asyn
   await page.bringToFront();
   async function speech(label:string,control:ReturnType<typeof page.locator>,pattern:RegExp){
    await page.bringToFront();
-   await control.focus();
+   await expect(control).toBeVisible({timeout:15000});
+   await control.focus({timeout:15000});
    await expect(control).toBeFocused();
    await nvda.clearSpokenPhraseLog();
    // Request NVDA's actual focused-object announcement using its OS command.
@@ -39,7 +40,8 @@ test('native NVDA announces OneBoard login, navigation and dialog controls',asyn
    const control=nav.getByRole('button',{name,exact:true});
    await speech(name,control,new RegExp(name.replace('&','(?:and|&)').replace('Boardroom','Board\\s*room').replace('Workflow','Work\\s*flow'),'i'));
    await nvda.press('Enter');
-   await expect(page.getByRole('main',{name,exact:true})).toBeVisible();
+   await expect(page.getByRole('main',{name,exact:true})).toBeVisible({timeout:15000});
+   await expect(control).toHaveAttribute('aria-current','page');
   }
   const alerts=page.getByRole('button',{name:'Proactive Scheduler Alerts'});
   await speech('alerts',alerts,/Proactive Scheduler Alerts/i);

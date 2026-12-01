@@ -199,6 +199,7 @@ export const App: React.FC = () => {
               return (
                 <button
                   key={item.id}
+                  aria-label={item.label}
                   aria-current={isActive?'page':undefined}
                   onClick={()=>{setConnectionIssue(null);setActiveTab(item.id)}}
                   className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
@@ -340,7 +341,7 @@ export const App: React.FC = () => {
           {activeTab === 'operations' && <OperationsTab />}
           {activeTab === 'finance' && <FinanceTab />}
           {activeTab === 'integrations' && <IntegrationsTab />}
-          {activeTab === 'settings' && <SettingsTab />}
+          {activeTab === 'settings' && <SettingsTab workspaceId={currentBusiness?.id} />}
     </Suspense></ScreenBoundary>
         </main>
       </div>

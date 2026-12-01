@@ -7,7 +7,7 @@ import { AccountSecurityPanel } from './AccountSecurityPanel';
 import { PortableArchivePanel } from './PortableArchivePanel';
 import { GatewayStatus } from '../types';
 
-export const SettingsTab: React.FC = () => {
+export const SettingsTab: React.FC<{workspaceId?:string}> = ({workspaceId}) => {
   const inference = useInferenceOperation();
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
   const [activeProfile, setActiveProfile] = useState('balanced');
@@ -219,7 +219,7 @@ export const SettingsTab: React.FC = () => {
       </section>
 
       <AccountSecurityPanel />
-      <WorkspaceDeletionPanel />
+      <WorkspaceDeletionPanel key={workspaceId||'unavailable'} workspaceId={workspaceId} />
       {/* Hardware Profile Presets */}
       <div className="p-6 rounded-2xl glass-panel space-y-4 text-xs">
         <h2 className="text-sm font-bold text-white">Model Hardware Profiles</h2>
