@@ -155,10 +155,9 @@ class TestOfflineSimulationFallback:
         )
         assert result["simulated"] is True
         data = json.loads(result["content"])
-        assert "nodes" in data
-        assert "edges" in data
-        assert len(data["nodes"]) >= 2
-        print(f"\n[Simulation/JSON/Workflow] nodes={len(data['nodes'])}, edges={len(data['edges'])}")
+        assert data["status"] == "unavailable"
+        assert data["simulated"] is True
+        assert "nodes" not in data and "edges" not in data
 
     @pytest.mark.asyncio
     async def test_chat_complete_offline_json_agent(self):
@@ -169,9 +168,8 @@ class TestOfflineSimulationFallback:
             format_json=True
         )
         data = json.loads(result["content"])
-        assert "name" in data
-        assert "role_title" in data
-        print(f"\n[Simulation/JSON/Agent] name={data['name']}")
+        assert data["status"] == "unavailable"
+        assert "name" not in data and "role_title" not in data
 
     @pytest.mark.asyncio
     async def test_chat_complete_offline_json_boardroom(self):
@@ -190,37 +188,12 @@ class TestOfflineSimulationFallback:
         print("\n[Simulation/JSON/Boardroom] unavailable; no fabricated recommendation")
 
     @pytest.mark.asyncio
-    async def test_embedding_offline_returns_valid_vector(self):
+    async def test_embedding_offline_returns_no_fake_vector(self):
+        from apps.api.services.inference_adapters import ProviderUnavailable
         gw = OllamaGateway(base_url="http://127.0.0.1:1")
-        vector = await gw.generate_embedding("This is a test sentence for business memory search.")
-        assert isinstance(vector, list)
-        assert len(vector) == 128
-        assert all(isinstance(v, float) for v in vector)
-        assert all(-1.0 <= v <= 1.0 for v in vector)
-        print(f"\n[Embedding/Offline] dim=128, sample={vector[:3]}")
-
-    @pytest.mark.asyncio
-    async def test_embedding_deterministic(self):
-        """Same input must always produce identical offline embedding."""
-        gw = OllamaGateway(base_url="http://127.0.0.1:1")
-        text = "Northstar Studio pricing strategy Q2 2025"
-        v1 = await gw.generate_embedding(text)
-        v2 = await gw.generate_embedding(text)
-        assert v1 == v2, "Offline embedding must be deterministic"
-
-    @pytest.mark.asyncio
-    async def test_embedding_distinct_for_different_texts(self):
-        """Different inputs must yield meaningfully different vectors."""
-        gw = OllamaGateway(base_url="http://127.0.0.1:1")
-        v1 = await gw.generate_embedding("Revenue growth strategy")
-        v2 = await gw.generate_embedding("Customer churn mitigation plan")
-        dot = sum(a * b for a, b in zip(v1, v2))
-        mag1 = sum(a ** 2 for a in v1) ** 0.5
-        mag2 = sum(b ** 2 for b in v2) ** 0.5
-        cosine = dot / (mag1 * mag2) if mag1 > 0 and mag2 > 0 else 0
-        # Texts are semantically different: cosine sim should not be > 0.999
-        assert cosine < 0.999, f"Different texts should not be identical vectors (cosine={cosine:.4f})"
-        print(f"\n[Embedding/Distinct] cosine_similarity={cosine:.4f}")
+        assert await gw.genuine_embedding("Synthetic business memory") is None
+        with pytest.raises(ProviderUnavailable):
+            await gw.generate_embedding("Synthetic business memory")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
