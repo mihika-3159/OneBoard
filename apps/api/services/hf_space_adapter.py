@@ -25,9 +25,10 @@ class HFGenerationRejected(ProviderUnavailable):
 
 class HFSpaceAdapter:
     protocol="huggingface_zerogpu_pilot"
-    def __init__(self,origin,token,*,expected_model=MODEL):
+    def __init__(self,origin,token,*,expected_model=MODEL,benchmark_schema_enabled=False):
         if expected_model not in MODEL_PINS:
             raise ValueError("Unapproved HF model")
+        self.benchmark_schema_enabled=benchmark_schema_enabled
         self.expected_model=expected_model
         self.expected_revision=MODEL_PINS[expected_model]
         u=urlsplit(origin)
@@ -82,8 +83,18 @@ class HFSpaceAdapter:
         limit=options.get("num_predict",MAX_OUTPUT)
         if type(limit) is not int or not 1<=limit<=4096:raise ValueError("Invalid token limit")
         limit=min(limit,MAX_OUTPUT)
-        data=json.dumps({"messages":payload["messages"],"max_new_tokens":limit,
-                         "json_mode":payload.get("format")=="json"},ensure_ascii=False)
+        request={"messages":payload["messages"],"max_new_tokens":limit,
+                 "json_mode":payload.get("format")=="json"}
+        if "benchmark_fields" in payload:
+            fields=payload["benchmark_fields"]
+            if (not self.benchmark_schema_enabled or not request["json_mode"]
+                    or not isinstance(fields,dict) or not 1<=len(fields)<=8
+                    or any(not isinstance(key,str) or not re.fullmatch(r"[a-z_]{1,40}",key)
+                           or kind not in ("integer","boolean","number_or_null","string","string_array")
+                           for key,kind in fields.items())):
+                raise ValueError("Unapproved benchmark output fields")
+            request["benchmark_fields"]=fields
+        data=json.dumps(request,ensure_ascii=False)
         if len(data.encode())>32768:raise ProviderUnavailable("Pilot context limit")
         if time.monotonic()<self._cooldown_until:
             raise HFQuotaUnavailable("HF provider cooling down")

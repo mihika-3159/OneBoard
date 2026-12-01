@@ -83,3 +83,14 @@ async def test_candidate_cannot_claim_baseline_identity(monkeypatch):
     with pytest.raises(ProviderIdentityUnavailable):
         await adapter.send(None,adapter.origin,"/api/chat",{"model":BENCHMARK_MODEL,"messages":[],"options":{"num_predict":64}},None)
     assert not adapter.verified
+
+@pytest.mark.asyncio
+async def test_benchmark_field_grammar_is_opt_in():
+    adapter=HFSpaceAdapter("https://fixture.hf.space","hf_fixture")
+    with pytest.raises(ValueError,match="Unapproved benchmark"):
+        await adapter.send(None,adapter.origin,"/api/chat",{"model":MODEL,"messages":[],
+            "format":"json","benchmark_fields":{"cash":"integer"},"options":{"num_predict":64}},None)
+    allowed=HFSpaceAdapter("https://fixture.hf.space","hf_fixture",benchmark_schema_enabled=True)
+    with pytest.raises(ValueError,match="Unapproved benchmark"):
+        await allowed.send(None,allowed.origin,"/api/chat",{"model":MODEL,"messages":[],
+            "format":"json","benchmark_fields":{"cash":"unsupported"},"options":{"num_predict":64}},None)
