@@ -1,5 +1,5 @@
 from pydantic_settings import BaseSettings
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 from pathlib import Path
 from typing import Dict, Any
 
@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     PROVIDER_CONNECTORS: dict[str, dict[str, Any]] = {}
 
     # Centralized Ollama Model Gateway
+    # Explicit synthetic-data demonstration only; no implicit remote routing.
+    HF_SPACE_PILOT: bool = False
+    HF_SPACE_ORIGIN: str = ""
+    HF_SPACE_TOKEN: str = Field(default="", repr=False, exclude=True)
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL_DIGESTS: dict[str, str] = {}
     INFERENCE_MIN_FREE_MIB: int = 512
@@ -122,6 +126,8 @@ def validate_production_configuration(config: Settings) -> None:
     if not config.ONEBOARD_PRODUCTION_MODE:
         return
     errors = []
+    if config.HF_SPACE_PILOT:
+        errors.append('Hugging Face pilot is not approved for production or real business data')
     if any(not name or not valid_digest(digest) for name, digest in config.OLLAMA_MODEL_DIGESTS.items()):
         errors.append("OLLAMA_MODEL_DIGESTS must map model tags to SHA-256 digests")
     if config.OLLAMA_MODEL_DIGESTS:

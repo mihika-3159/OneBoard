@@ -16,6 +16,7 @@ from apps.api.services.inference_stream import on_text
 from apps.api.services.inference_adapters import (OllamaAdapter, CompatibleAdapter, ProviderUnavailable, ProviderIdentityUnavailable,
     is_remote, verify_remote_capacity)
 from apps.api.services.generation_cache import GenerationCache
+from apps.api.services.hf_space_adapter import HFSpaceAdapter, MODEL as HF_PILOT_MODEL
 
 from apps.api.services.inference_controls import CircuitOpen, ProviderCircuit, fit_prompt, retry_provider
 
@@ -50,6 +51,12 @@ class OllamaGateway:
                 raise ValueError("Compatible provider needs a distinct port")
             self._circuits[origin] = ProviderCircuit()
             self._adapters[origin] = CompatibleAdapter(settings.INFERENCE_COMPATIBLE_DIGESTS)
+        if settings.HF_SPACE_PILOT:
+            if settings.ONEBOARD_PRODUCTION_MODE or settings.INFERENCE_QUEUE_URL:
+                raise ValueError("HF Space pilot requires disposable nonproduction mode without distributed queue")
+            adapter=HFSpaceAdapter(settings.HF_SPACE_ORIGIN,settings.HF_SPACE_TOKEN)
+            self._circuits[adapter.origin]=ProviderCircuit()
+            self._adapters[adapter.origin]=adapter
         self._embedding_cache = EmbeddingCache()
         self._generation_cache = GenerationCache()
         
@@ -78,8 +85,12 @@ class OllamaGateway:
         async def operation(origin):
             return await self._post_to_origin(origin, path, payload, timeout)
 
-        origins = tuple(origin for origin, adapter in self._adapters.items()
-                        if path == "/api/chat" or isinstance(adapter, OllamaAdapter))
+        if path == "/api/chat" and payload.get("model") == HF_PILOT_MODEL:
+            origins=tuple(origin for origin,adapter in self._adapters.items() if isinstance(adapter,HFSpaceAdapter))
+        else:
+            origins = tuple(origin for origin, adapter in self._adapters.items()
+                            if not isinstance(adapter,HFSpaceAdapter) and (path == "/api/chat" or isinstance(adapter, OllamaAdapter)))
+        if not origins:raise ProviderUnavailable("No approved provider for requested model")
         token = on_text.set(guarded_emit if emit is not None else None)
         try:
             return await route(operation, origins, timeout, can_failover=lambda: not published)
@@ -116,9 +127,9 @@ class OllamaGateway:
                     response = await asyncio.wait_for(
                         retry_provider(
                             send,
-                            lambda reply: not published and (reply.status_code in (502, 503, 504) or
+                            lambda reply: not isinstance(adapter, HFSpaceAdapter) and not published and (reply.status_code in (502, 503, 504) or
                                 (reply.status_code == 500 and isinstance(adapter, OllamaAdapter) and not is_remote(origin))),
-                            (httpx.ConnectError, httpx.ConnectTimeout),
+                            () if isinstance(adapter,HFSpaceAdapter) else (httpx.ConnectError, httpx.ConnectTimeout),
                         ),
                         timeout=timeout,
                     )
@@ -130,7 +141,7 @@ class OllamaGateway:
                     try:
                         body = response.json()
                         if isinstance(body, dict):
-                            body["provider_protocol"] = "remote_ollama" if is_remote(origin) else adapter.protocol
+                            body["provider_protocol"] = adapter.protocol if isinstance(adapter,HFSpaceAdapter) else ("remote_ollama" if is_remote(origin) else adapter.protocol)
                             return httpx.Response(200, json=body)
                     except (ValueError, TypeError):
                         pass
@@ -198,6 +209,8 @@ class OllamaGateway:
     async def _configured_health(self, start):
         """Report only reachable, admitted and verified configured model providers."""
         async def probe(origin, adapter):
+            if isinstance(adapter,HFSpaceAdapter):
+                return await adapter.health()
             try:
                 async with httpx.AsyncClient(timeout=2.0) as client:
                     if settings.ONEBOARD_PRODUCTION_MODE and is_remote(origin):
@@ -232,6 +245,8 @@ class OllamaGateway:
 
     def get_model_for_task(self, task_type: str = "chat", profile: Optional[str] = None) -> str:
         # Request-scoped profiles prevent one tenant from changing another's model.
+        if settings.HF_SPACE_PILOT and task_type != 'embedding':
+            return HF_PILOT_MODEL
         selected = profile or settings.DEFAULT_MODEL_PROFILE
         profile_config = settings.MODEL_PROFILES.get(selected, settings.MODEL_PROFILES["balanced"])
         if task_type == "reasoning":
