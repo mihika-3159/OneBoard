@@ -8,7 +8,6 @@ import io
 import json
 import zipfile
 from pathlib import Path
-from scripts.hf_quality_cases import CASES
 from apps.api.services.hf_space_adapter import MODEL,BENCHMARK_MODEL
 
 ARTIFACT_SHA256="8853c22bd8b3ce661deabcc9abc34e7012edad4ef6bdfd22758068e5b99b1fdf"
@@ -31,7 +30,12 @@ def load_original(path):
     models=report["models"]
     if set(models)!={MODEL,BENCHMARK_MODEL}:
         raise ValueError("Original model identity mismatch")
-    expected={name:fields for name,_,fields in CASES}
+    # Historical archive uses the original arithmetic screen only. Never
+    # load or combine these marks into the newer tool-grounded protocol.
+    expected={"cash_arithmetic":{"cash"},"conflicting_records":{"disposition","evidence"},
+              "missing_information":{"calculable","runway_months"},
+              "untrusted_instruction":{"evidence","payment_authorized"},
+              "prioritize_deadline":{"priority"},"gross_profit":{"gross_profit","operating_profit"}}
     for model,count in ((MODEL,6),(BENCHMARK_MODEL,5)):
         rows=models[model]["cases"]
         if len(rows)!=count or [x["case"] for x in rows]!=list(expected)[:count]:
