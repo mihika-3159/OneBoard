@@ -196,6 +196,22 @@ class TestOfflineSimulationFallback:
             await gw.generate_embedding("Synthetic business memory")
 
 
+    @pytest.mark.asyncio
+    async def test_offline_generation_does_not_depend_on_workflow_keywords(self):
+        gw = OllamaGateway(base_url="http://127.0.0.1:1")
+        first = await gw.chat_complete(messages=[{"role":"user","content":"Generate an invoice workflow"}],format_json=True)
+        second = await gw.chat_complete(messages=[{"role":"user","content":"Create an agent"}],format_json=True)
+        assert json.loads(first["content"]) == json.loads(second["content"])
+
+    @pytest.mark.asyncio
+    async def test_offline_embedding_never_returns_input_dependent_pseudovectors(self):
+        from apps.api.services.inference_adapters import ProviderUnavailable
+        gw = OllamaGateway(base_url="http://127.0.0.1:1")
+        for text in ("Revenue growth", "Customer retention"):
+            with pytest.raises(ProviderUnavailable):
+                await gw.generate_embedding(text)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # SECTION 3: Live Ollama Model Tests (Requires running Ollama + model)
 # ─────────────────────────────────────────────────────────────────────────────
