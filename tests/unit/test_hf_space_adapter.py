@@ -94,3 +94,12 @@ async def test_benchmark_field_grammar_is_opt_in():
     with pytest.raises(ValueError,match="Unapproved benchmark"):
         await allowed.send(None,allowed.origin,"/api/chat",{"model":MODEL,"messages":[],
             "format":"json","benchmark_fields":{"cash":"unsupported"},"options":{"num_predict":64}},None)
+
+def test_event_error_classification_does_not_disclose_remote_text():
+    from apps.api.services.hf_space_adapter import event_error_reason,HFGenerationRejected
+    assert event_error_reason("GPU time quota exceeded: secret payload")=="quota_or_rate_limit"
+    assert event_error_reason("CUDA out of memory: private details")=="gpu_out_of_memory"
+    assert event_error_reason("Model did not produce a JSON object")=="invalid_structured_output"
+    assert event_error_reason("null")=="opaque_event_error"
+    assert event_error_reason("secret payload")=="opaque_event_error"
+    assert "secret payload" not in str(HFGenerationRejected(event_error_reason("secret payload")))

@@ -21,6 +21,23 @@ class HFQuotaUnavailable(ProviderUnavailable):
 
 class HFGenerationRejected(ProviderUnavailable):
     """The accepted remote event failed; never replay it automatically."""
+    def __init__(self,reason="opaque_event_error"):
+        self.reason=reason
+        super().__init__("HF inference event rejected: "+reason)
+
+
+def event_error_reason(detail):
+    """Only allowlisted classifications, never raw remote messages."""
+    detail=detail.lower()
+    if "quota" in detail or "rate limit" in detail or "gpu time" in detail:
+        return "quota_or_rate_limit"
+    if "out of memory" in detail:
+        return "gpu_out_of_memory"
+    if "json object" in detail or "structured" in detail:
+        return "invalid_structured_output"
+    if "timeout" in detail or "timed out" in detail:
+        return "provider_timeout"
+    return "opaque_event_error"
 
 
 class HFSpaceAdapter:
@@ -119,11 +136,11 @@ class HFSpaceAdapter:
                         elif line.startswith("data:") and kind=="error":
                             # Gradio may report quota errors inside SSE rather than
                             # HTTP 429. Inspect only for classification; never log it.
-                            detail=line[5:].lower()
-                            if "quota" in detail or "rate limit" in detail:
+                            reason=event_error_reason(line[5:])
+                            if reason=="quota_or_rate_limit":
                                 self._cooldown()
                                 raise HFQuotaUnavailable("HF quota unavailable")
-                            raise HFGenerationRejected("HF inference event rejected")
+                            raise HFGenerationRejected(reason)
                         elif line.startswith("data:") and kind=="complete":
                             values=json.loads(line[5:].strip())
                             if not isinstance(values,list) or len(values)!=1 or not isinstance(values[0],dict):
