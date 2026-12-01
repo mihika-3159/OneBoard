@@ -19,6 +19,7 @@ from apps.api.models.memory import MemoryDocument, MemoryChunk, MemoryDocumentSt
 from apps.api.services.semantic_index import active_state,state_join
 from apps.api.models.entities import Customer
 from apps.api.services.financial_metrics import calculate_business_financials
+from apps.api.services.calculation_tools import operands_for, render_model_result
 from apps.api.services.inference_budget import inference_tenant
 from apps.api.services.ollama_gateway import ollama_gateway
 from apps.api.services.untrusted_content import DATA_BOUNDARY, quoted_data
@@ -220,26 +221,55 @@ async def execute_step(db, tenant, run, step, agent):
             return bool(active_document(db,tenant,source_step["document_id"]))
         return True
 
-    visible = [p for p in previous if p["agent_id"] == agent.id and can_share(p)]
+    def safe_data(entry):
+        data = entry["data"]
+        if entry["tool"] == "calculate_metrics" and data.get("financial_data_status") != "recorded":
+            return {"financial_data_status": data.get("financial_data_status"),
+                    "financial_data_issues": data.get("financial_data_issues", [])}
+        return data
+
+    visible = [{**p, "data": safe_data(p)} for p in previous if p["agent_id"] == agent.id and can_share(p)]
     handoffs = []
     for entry in previous:
         if entry["agent_id"] == agent.id:
             continue
         item = {"agent_id": entry["agent_id"], "tool": entry["tool"], "status": "completed"}
-        source_step = run.planned_steps[entry["step"]]
         if entry["tool"] in TOOLS - {"analyze"} and can_share(entry):
-            item["data"] = entry["data"]
+            item["data"] = safe_data(entry)
         handoffs.append(item)
+
+    # Pure arithmetic cannot fetch records or grant tools. Only already
+    # authorized and completed calculation checkpoints supply numeric facts.
+    facts = {}
+    for entry in previous:
+        if entry["tool"] != "calculate_metrics" or not can_share(entry):
+            continue
+        data = entry["data"]
+        if data.get("financial_data_status") != "recorded":
+            facts = {}
+            continue
+        facts = {**data.get("exact_amounts", {}),
+                 "net_burn": data.get("net_burn"), "runway_months": data.get("runway_months"),
+                 "customer_count": data.get("active_customers_count")}
+    operands = operands_for(run.goal, facts)
+    labels = {key: key.replace("_", " ") for key in facts if key in operands}
+    calculation_prompt = ("\nNamed operands: " + json.dumps({k:str(v) for k,v in operands.items()})
+        + "\nRecorded fact keys: " + json.dumps(list(labels))
+        + '. Return exactly {"analysis":"qualitative interpretation without numbers","facts":[],"calculations":[]}. '
+          'Use only named operands in calculation expressions, e.g. {"expression":"cash_balance / monthly_burn"}. '
+          'The server calculates results; never supply numerical results yourself.')
     with inference_tenant(tenant):
         response = await ollama_gateway.chat_complete(
             messages=[{"role": "user", "content": quoted_data("goal", run.goal, 1500) + "\n" +
                        quoted_data("own_checkpoints", json.dumps(visible, default=str), 1800) + "\n" +
-                       quoted_data("handoff", json.dumps(handoffs, default=str), 1200)}],
+                       quoted_data("handoff", json.dumps(handoffs, default=str), 1200) + calculation_prompt}],
             system_prompt=quoted_data("agent_config", agent.system_prompt, 1000) + " " + DATA_BOUNDARY,
-            model=agent.selected_model)
+            model=agent.selected_model, format_json=True)
     if response.get("simulated") or response.get("output_limit_reached") or not response.get("content"):
         raise ValueError("No complete genuine model result")
-    return {"analysis": response["content"][:4000], "model": response.get("model"), "unverified": True}
+    result = render_model_result(response["content"], operands, labels)
+    return {**result, "model": response.get("model"), "unverified": True}
+
 
 
 async def advance(db, tenant, run_id):
