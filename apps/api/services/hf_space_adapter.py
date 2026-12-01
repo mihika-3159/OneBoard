@@ -9,6 +9,9 @@ from apps.api.services.inference_adapters import ProviderUnavailable, ProviderId
 
 MODEL="hf:Qwen/Qwen2.5-1.5B-Instruct"
 REVISION="775b11afaf83e0dc75bd5abaf90133e47b3ec082"
+BENCHMARK_MODEL="hf:Qwen/Qwen2.5-7B-Instruct"
+BENCHMARK_REVISION="a09a35458c702b33eeacc393d103063234e8bc28"
+MODEL_PINS={MODEL:REVISION,BENCHMARK_MODEL:BENCHMARK_REVISION}
 MAX_OUTPUT=768
 MAX_BODY=262144
 
@@ -22,7 +25,11 @@ class HFGenerationRejected(ProviderUnavailable):
 
 class HFSpaceAdapter:
     protocol="huggingface_zerogpu_pilot"
-    def __init__(self,origin,token):
+    def __init__(self,origin,token,*,expected_model=MODEL):
+        if expected_model not in MODEL_PINS:
+            raise ValueError("Unapproved HF model")
+        self.expected_model=expected_model
+        self.expected_revision=MODEL_PINS[expected_model]
         u=urlsplit(origin)
         if (u.scheme!="https" or not u.hostname or not re.fullmatch(r"[a-z0-9-]+\.hf\.space",u.hostname)
                 or u.netloc!=u.hostname or u.path not in ("","/") or u.query or u.fragment):
@@ -64,11 +71,11 @@ class HFSpaceAdapter:
         except (httpx.HTTPError,ValueError):
             ok=False
         return {"protocol":self.protocol,"status":"connected" if ok else "unavailable",
-                "models":[MODEL] if ok and self.verified and time.monotonic()>=self._cooldown_until else [],
+                "models":[self.expected_model] if ok and self.verified and time.monotonic()>=self._cooldown_until else [],
                 "gpu_inference_verified":self.verified and ok,"usage_scope":"this_process_only","usage":self.usage()}
 
     async def send(self,client,origin,path,payload,emit):
-        if path!="/api/chat" or payload.get("model")!=MODEL:
+        if path!="/api/chat" or payload.get("model")!=self.expected_model:
             raise ProviderIdentityUnavailable("HF pilot model mismatch")
         if origin!=self.origin:raise ProviderUnavailable("Unexpected origin")
         options=payload.get("options",{})
@@ -111,7 +118,7 @@ class HFSpaceAdapter:
                             if not isinstance(values,list) or len(values)!=1 or not isinstance(values[0],dict):
                                 raise ValueError("Invalid inference envelope")
                             out=values[0]
-                            if out.get("model")!=MODEL or out.get("revision")!=REVISION or out.get("device")!="cuda":
+                            if out.get("model")!=self.expected_model or out.get("revision")!=self.expected_revision or out.get("device")!="cuda":
                                 raise ProviderIdentityUnavailable("Unverified model or GPU")
                             text=out.get("content")
                             inp,gen=out.get("input_tokens"),out.get("output_tokens")
@@ -132,7 +139,7 @@ class HFSpaceAdapter:
                                 self._measured_calls+=1
                             else:gpu=None
                             if emit:await emit(text)
-                            return httpx.Response(200,json={"model":MODEL,"message":{"content":text},"done":True,
+                            return httpx.Response(200,json={"model":self.expected_model,"message":{"content":text},"done":True,
                                 "done_reason":finish,"prompt_eval_count":inp,"eval_count":gen,"gpu_generation_seconds":gpu})
         except (httpx.TransportError,ValueError,TypeError,AttributeError) as exc:
             raise ProviderUnavailable("HF pilot request failed") from exc

@@ -62,3 +62,24 @@ async def test_rate_limit_cooldown_blocks_replay_and_recovers(monkeypatch):
     usage=adapter.usage()
     assert usage["attempts"]==2 and usage["completed"]==1
     assert usage["gpu_generation_seconds"]==1.25 and usage["measured_calls"]==1
+
+def test_only_pinned_model_can_be_selected():
+    from apps.api.services.hf_space_adapter import BENCHMARK_MODEL,BENCHMARK_REVISION
+    with pytest.raises(ValueError):
+        HFSpaceAdapter("https://fixture.hf.space","hf_fixture",expected_model="hf:unapproved")
+    adapter=HFSpaceAdapter("https://fixture.hf.space","hf_fixture",expected_model=BENCHMARK_MODEL)
+    assert adapter.expected_revision==BENCHMARK_REVISION
+    assert HFSpaceAdapter("https://fixture.hf.space","hf_fixture").expected_model==MODEL
+
+@pytest.mark.asyncio
+async def test_candidate_cannot_claim_baseline_identity(monkeypatch):
+    from apps.api.services.hf_space_adapter import BENCHMARK_MODEL
+    adapter=HFSpaceAdapter("https://fixture.hf.space","hf_fixture",expected_model=BENCHMARK_MODEL)
+    def handler(req):
+        if req.method=="POST":return httpx.Response(200,json={"event_id":"fixture-event"})
+        result={"model":MODEL,"revision":REVISION,"device":"cuda","content":"Result","input_tokens":10,"output_tokens":2,"finish_reason":"stop"}
+        return httpx.Response(200,text="event: complete\ndata: "+json.dumps([result])+"\n\n")
+    monkeypatch.setattr(adapter,"_client",lambda:httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    with pytest.raises(ProviderIdentityUnavailable):
+        await adapter.send(None,adapter.origin,"/api/chat",{"model":BENCHMARK_MODEL,"messages":[],"options":{"num_predict":64}},None)
+    assert not adapter.verified
