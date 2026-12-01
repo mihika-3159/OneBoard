@@ -5,7 +5,6 @@ not that the source is true or that an inferred recommendation is correct.
 """
 import hashlib
 import json
-from math import isfinite
 from apps.api.models.entities import Customer, Invoice, Expense, Product
 from apps.api.models.decision_evidence import Evidence
 from apps.api.models.memory import MemoryChunk, MemoryConflict, MemoryDocument, MemoryDocumentState
@@ -132,18 +131,14 @@ def adviser_record(result, inventory):
             else validate_citations(obj.get("citations"), inventory))
     if refs is None:
         return None
-    forecast = obj.get("forecast")
-    proposal = None
-    if refs and isinstance(forecast, dict):
-        metric = forecast.get("metric")
-        values = [forecast.get(k) for k in ("point", "lower", "upper", "confidence")]
-        days = forecast.get("days")
-        if (isinstance(metric, str) and 1 <= len(metric.strip()) <= 100
-                and all(type(v) in (int, float) and abs(v) <= 1e15 and isfinite(v) for v in values)
-                and values[1] <= values[0] <= values[2] and 0 < values[3] < 1
-                and type(days) is int and 1 <= days <= 365):
-            proposal = {k: forecast[k] for k in ("metric", "point", "lower", "upper", "confidence", "days")}
-    return {"position": obj["position"], "citations": refs, "forecast_proposal": proposal,
+    # Model-generated point estimates are not deterministic forecasts.
+    if obj.get("forecast") is not None:
+        return None
+    # Numeric values are displayed through deterministic records/citations,
+    # not accepted from the model's qualitative recommendation.
+    if any(ch.isnumeric() for ch in obj["position"]):
+        return None
+    return {"position": obj["position"], "citations": refs, "forecast_proposal": None,
             "evidence_status": "reference_verified_not_claim_verified" if refs else "unsupported"}
 
 
@@ -176,7 +171,8 @@ def synthesis_record(result, transcript, inventory):
     The synthesis selects exact quotes and a conservative decision category.
     """
     usable = {entry["argument_id"]: entry for entry in transcript
-              if entry.get("stage") == "independent_analysis" and entry.get("evidence_status") == "reference_verified_not_claim_verified"}
+              if entry.get("stage") == "independent_analysis" and not entry.get("simulated")
+              and not entry.get("output_limit_reached") and entry.get("evidence_status") == "reference_verified_not_claim_verified"}
     default = {"status": "review_required", "arguments": [], "citations": [],
                "disposition": "collect_evidence", "uncertainty": "high"}
     if result.get("simulated") or result.get("output_limit_reached"):
