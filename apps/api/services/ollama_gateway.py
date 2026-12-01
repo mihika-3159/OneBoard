@@ -283,8 +283,8 @@ class OllamaGateway:
             if type(max_output_tokens) is not int or not 32<=max_output_tokens<=4096:
                 raise ValueError("Invalid request output limit")
             payload["options"]["num_predict"]=min(payload["options"]["num_predict"],max_output_tokens)
-        if system_prompt:
-            payload["messages"].append({"role": "system", "content": system_prompt})
+        boundary = ("Use deterministic tool results for calculations. Do not perform arithmetic, invent calculated figures, or derive numeric forecasts yourself. If a needed calculated value is unavailable, request the appropriate tool result or report it unavailable. Interpret evidence and reason about business decisions without inventing numerical facts.")
+        payload["messages"].append({"role": "system", "content": (system_prompt + "\n" if system_prompt else "") + boundary})
         payload["messages"].extend(messages)
         if format_json:
             payload["format"] = "json"
@@ -472,18 +472,11 @@ class OllamaGateway:
         return result
 
     async def generate_embedding(self, text: str, model: Optional[str] = None) -> List[float]:
-        """Legacy development caller; semantic index never uses this fallback."""
+        """Require a genuine model embedding; never fabricate a semantic vector."""
         genuine = await self.genuine_embedding(text, model)
-        if genuine is not None:
-            return genuine
-        # Deterministic pseudo-embedding for local offline vector similarity (128 dims)
-        import hashlib
-        vector = []
-        for i in range(128):
-            h = hashlib.sha256(f"{text}_{i}".encode('utf-8')).hexdigest()
-            val = (int(h[:8], 16) / 0xffffffff) * 2.0 - 1.0
-            vector.append(round(val, 6))
-        return vector
+        if genuine is None:
+            raise ProviderUnavailable("Genuine embedding model unavailable")
+        return genuine
 
     def _generate_simulated_response(
         self,
@@ -496,6 +489,7 @@ class OllamaGateway:
         if format_json:
             return json.dumps({"status": "unavailable", "simulated": True,
                                "analysis": "No model inference occurred.",
+                               "reasoning": "Inference unavailable; no evidence evaluated.",
                                "recommendation": None, "recommended_action": None})
 
         # No inference occurred. Never fabricate tenant-specific financial facts.
