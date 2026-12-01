@@ -6,11 +6,9 @@ on:
     paths:
       - 'scripts/benchmark_hf_models.py'
       - 'scripts/hf_quality_cases.py'
-      - 'scripts/resume_hf_comparison.py'
       - '.github/workflows/hf-model-comparison.yml'
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: oneboard-hf-pilot
   cancel-in-progress: false
@@ -32,16 +30,11 @@ jobs:
         env:
           AUTH_SECRET_KEY: "ci-only-pilot-test-signing-secret-not-for-production"
         run: python -m pytest -q tests/unit/test_hf_space_adapter.py tests/unit/test_hf_quality_cases.py
-      - name: Retrieve original partial comparison archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts/15467168112/zip" > original-model-comparison.zip
-      - name: Complete missing paired case and restore baseline
+      - name: Compare tool-grounded inference and restore baseline
         env:
           HF_SPACE_DEPLOY_TOKEN: ${{ secrets.HF_SPACE_DEPLOY_TOKEN }}
           AUTH_SECRET_KEY: "ci-only-pilot-test-signing-secret-not-for-production"
-        run: python -m scripts.benchmark_hf_models --resume-original original-model-comparison.zip
+        run: python -m scripts.benchmark_hf_models
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
