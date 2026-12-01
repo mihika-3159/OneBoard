@@ -127,3 +127,28 @@ async def test_valid_user_recorded_figures_have_provenance_in_prompt(
     assert result["business_state_summary"]["mrr"] == 150
     assert result["business_state_summary"]["currency"] == "AED"
     assert result["business_state_summary"]["financial_data_verified"] is False
+
+
+@pytest.mark.asyncio
+async def test_founder_command_only_accepts_tool_computed_numbers(db, monkeypatch):
+    import json
+    biz = Business(name="Synthetic calculator", current_cash_balance=1200, currency="AED")
+    db.add(biz)
+    db.commit()
+    output = AsyncMock(return_value={"simulated":False,"model":"fixture",
+        "content":json.dumps({"analysis":"Consider this explicit hypothetical.","facts":["cash_balance"],
+                              "calculations":[{"expression":"input_1 + input_2"}]})})
+    monkeypatch.setattr(router.ollama_gateway,"chat_complete",output)
+    result=await router.handle_founder_command(router.FounderCommandRequest(command="Add 0.1 and 0.2"),
+                   SimpleNamespace(business_id=biz.id),db)
+    assert result["analysis_status"]=="completed"
+    assert result["deterministic_tool_results"]["calculations"][0]["value"]=="0.3"
+    assert "0.3" in result["response"]
+    assert output.await_args.kwargs["format_json"] is True
+    output.return_value={"simulated":False,"content":json.dumps({"analysis":"Profit is 99999.",
+                                                                "facts":[],"calculations":[]})}
+    rejected=await router.handle_founder_command(router.FounderCommandRequest(command="Assess profitability"),
+                    SimpleNamespace(business_id=biz.id),db)
+    assert rejected["analysis_status"]=="invalid_model_output"
+    assert rejected["deterministic_tool_results"] is None
+    assert "99999" not in rejected["response"]
