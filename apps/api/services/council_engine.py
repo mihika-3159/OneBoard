@@ -216,8 +216,8 @@ class CouncilEngine:
                         'Return one compact JSON object with keys position, evidence, forecast. '
                         'Example shape: {"position":"at most 80 words","evidence":["E1"],"forecast":null}. '
                         'Select only relevant evidence labels that actually appear in the inventory; use [] if none. '
-                        + ('Use at most 35 words and forecast:null. No invented targets.' if pilot else
-                         'Only if records support a measurable prospective forecast, optionally give forecast={"metric":"name","point":1,"lower":0,"upper":2,"confidence":0.8,"days":30}; otherwise use null. Label assumptions. Do not invent numeric targets.')
+                        + ('Use at most 35 words. ' if pilot else 'Use at most 80 words. ')
+                        + 'Give a qualitative recommended action as position. Set forecast:null. Numerical forecasts require the deterministic forecast tool; do not calculate or invent figures.'
                     )}],
                     system_prompt=f"Act as {name}; use only supplied facts. "+DATA_BOUNDARY,
                     format_json=True, **pilot_options(160)
@@ -237,7 +237,7 @@ class CouncilEngine:
             transcript.append({
                 "argument_id": f"argument-{len(transcript)+1}",
                 "citations": verified["citations"] if verified else [],
-                "forecast_proposal": verified["forecast_proposal"] if verified else None,
+                "forecast_proposal": None,
                 "provider_model": res.get("model"),
                 "fallback_reason": res.get("fallback_reason"),
                 "input_tokens":res.get("input_tokens"),"output_tokens":res.get("output_tokens"),
@@ -380,12 +380,14 @@ class CouncilEngine:
         # Only model-selected evidence-linked text can become a proposed
         # task. Conflicts block execution rather than generating new advice.
         if not conflict_present and structured.get("status") == "linked_review":
-            actions = [{"title": argument["quote"], "owner": argument["adviser"],
+            actions = [{"title": argument["quote"][:255], "owner": argument["adviser"],
                         "priority": "medium", "source": "model_selected_argument",
                         "argument_id": argument["id"]} for argument in structured["arguments"]]
         meeting.recommended_actions = actions
-        meeting.stage = "completed" if actions else "partial"
-        meeting.structured_synthesis = {**structured, "execution_status": meeting.stage}
+        meeting.stage = "completed"
+        meeting.structured_synthesis = {**structured, "execution_status": meeting.stage,
+                                        "approval_available": bool(actions),
+                                        "recommendation_source": "model_selection_v1"}
         meeting.checkpoint_at = datetime.utcnow()
         meeting.completed_at = datetime.utcnow()
         db.commit()
@@ -419,6 +421,7 @@ class CouncilEngine:
         if (meeting.stage != "completed" or meeting.founder_decision is not None
                 or (meeting.structured_synthesis or {}).get("simulated")
                 or not meeting.recommended_actions
+                or (meeting.structured_synthesis or {}).get("recommendation_source") != "model_selection_v1"
                 or any(a.get("source") != "model_selected_argument" for a in meeting.recommended_actions)):
             raise ValueError("Meeting is not eligible for approval")
 
