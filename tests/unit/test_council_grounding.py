@@ -19,7 +19,8 @@ import apps.api.models.integrations  # noqa: F401
 from apps.api.models.business import Business
 from apps.api.models.entities import Expense, Invoice
 from apps.api.models.agent_council import CouncilMeeting
-from apps.api.models.decision_evidence import Decision
+from apps.api.models.decision_evidence import Decision, Evidence
+import json
 from apps.api.models.goals_tasks import Task
 from apps.api.services.council_engine import council_engine
 
@@ -77,28 +78,20 @@ def test_offline_council_never_presents_canned_business_claims(db):
     assert meeting.areas_of_disagreement == []
 
 
-def test_topic_and_actual_financials_change_recommendations(db):
+def test_offline_council_never_replaces_inference_with_financial_rules(db):
     a = business(db, cash=100)
-    db.add(Expense(
-        business_id=a.id, category="Hosting", vendor="Host",
-        amount=200, billing_period="monthly"
-    ))
+    db.add(Expense(business_id=a.id, category="Hosting", vendor="Host",
+                   amount=200, billing_period="monthly"))
     db.commit()
     with patch("apps.api.services.council_engine.ollama_gateway.chat_complete",
-               side_effect=offline_response):
-        low = deliberate(db, a.id, "Improve customer onboarding",
-                         ["Finance Adviser", "Operations Adviser"])
-        a.current_cash_balance = 5000
-        db.commit()
-        healthy = deliberate(db, a.id, "Improve product reliability",
+               side_effect=offline_response) as gateway:
+        meeting = deliberate(db, a.id, "Improve customer onboarding",
                              ["Finance Adviser", "Operations Adviser"])
-    assert low.recommended_actions != healthy.recommended_actions
-    assert any("cash runway" in action["title"] for action in low.recommended_actions)
-    assert not any("cash runway" in action["title"] for action in healthy.recommended_actions)
-    assert "onboarding" in low.recommended_actions[0]["title"]
-    assert "reliability" in healthy.recommended_actions[0]["title"]
-    assert all(action["source"] in ("meeting_topic", "tenant_financial_snapshot")
-               for action in low.recommended_actions)
+    assert gateway.call_count == 1
+    assert meeting.stage == "partial"
+    assert meeting.recommended_actions == []
+    with pytest.raises(ValueError):
+        council_engine.approve_meeting_decision(db, a.id, meeting.id)
 
 
 def test_invalid_advisers_rejected_without_persisting_meeting(db):
@@ -135,9 +128,22 @@ def test_live_synthesis_receives_real_positions_and_labels_unverified(db):
 
 def test_approval_has_no_fabricated_forecasts_and_cannot_replay_or_cross_tenant(db):
     a, b = business(db, "A"), business(db, "B")
+    db.add(Evidence(business_id=a.id,title="Privacy",source_connector="fixture",
+                    snippet="Customer privacy review remains outstanding."))
+    db.commit()
+
+    async def live_response(**kwargs):
+        prompt = kwargs["messages"][0]["content"]
+        if "Actual adviser positions:" in prompt:
+            return {"simulated": False, "content": json.dumps({"argument_ids":["argument-1"],"evidence":["E1"]})}
+        return {"simulated": False, "content": json.dumps({"position":"Review the outstanding customer privacy issue.","evidence":["E1"],"forecast":None})}
+
     with patch("apps.api.services.council_engine.ollama_gateway.chat_complete",
-               side_effect=offline_response):
+               side_effect=live_response):
         meeting = deliberate(db, a.id, "Assess privacy risks", ["Risk and Compliance Adviser"])
+    assert meeting.stage == "completed"
+    assert meeting.recommended_actions[0]["source"] == "model_selected_argument"
+    assert meeting.recommended_actions[0]["title"] == "Review the outstanding customer privacy issue."
     with pytest.raises(ValueError):
         council_engine.approve_meeting_decision(db, b.id, meeting.id)
     decision = council_engine.approve_meeting_decision(db, a.id, meeting.id)
