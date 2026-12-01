@@ -26,7 +26,7 @@ COUNCIL_ROLES = {
         "focus": "Business model resilience, competitive moat, unit economics, market positioning"
     },
     "Finance Adviser": {
-        "title": "Chief Financial Officer (Deterministic Engine)",
+        "title": "Chief Financial Officer (AI Adviser; deterministic financial facts)",
         "department": "Finance",
         "focus": "Cash runway, burn rate, EBITDA, billing optimizations, price elasticity"
     },
@@ -196,7 +196,7 @@ class CouncilEngine:
             meeting.structured_synthesis={"status":"review_required","execution_status":"partial",
                 "simulated":True,"fallback_reason":reason,"arguments":[],"citations":[],
                 "disposition":"collect_evidence","uncertainty":"high"}
-            meeting.synthesis_summary="Council stopped before completing all live AI stages. Review completed responses; no actions are available."
+            meeting.synthesis_summary=f"Council stopped for topic: {topic}; no LLM inference completed all required stages. Review completed responses; no actions are available."
             meeting.recommended_actions=[]
             meeting.checkpoint_at=datetime.utcnow()
             meeting.completed_at=datetime.utcnow()
@@ -226,7 +226,7 @@ class CouncilEngine:
             # The gateway's offline fallback contains canned Northstar Studio
             # claims; never attribute that text to a real business or adviser.
             content = (
-                f"No LLM analysis available. For '{topic}', review {role['focus']}. "
+                f"No LLM analysis available for '{topic}'. "
                 f"Available financial facts: {facts}"
                 if simulated else (res.get("content") or "No adviser response returned.")
             )
@@ -251,7 +251,7 @@ class CouncilEngine:
                 "timestamp": datetime.utcnow().isoformat()
             })
             checkpoint("independent_analysis")
-            if pilot and (simulated or res.get("output_limit_reached")):
+            if simulated or res.get("output_limit_reached"):
                 return finish_partial(res.get("fallback_reason") or "adviser_output_incomplete")
 
         disagreements = []
@@ -293,7 +293,7 @@ class CouncilEngine:
                 "timestamp": datetime.utcnow().isoformat()
             })
             checkpoint("challenge_round")
-            if pilot and (simulated or challenge.get("output_limit_reached")):
+            if simulated or challenge.get("output_limit_reached"):
                 return finish_partial(challenge.get("fallback_reason") or "challenge_output_incomplete")
             challenge_summaries.append(f"{first} / {second}: {comparison[:800]}")
             if not simulated and comparison.strip():
@@ -301,25 +301,9 @@ class CouncilEngine:
                     f"Unverified comparison ({first} / {second}): {comparison[:800]}"
                 )
 
-        topic_short = " ".join(topic.split())[:110]
-        owner = next((n for n in selected_advisers if n != "Chief of Staff"), selected_advisers[0])
-        actions = [{
-            "title": f"Define evidence and next steps for: {topic_short}",
-            "owner": owner, "priority": "medium", "source": "meeting_topic"
-        }]
-        if financials["financial_data_status"] == "recorded":
-            if financials["runway_status"] in ("critical", "critical_depleted"):
-                actions.append({
-                    "title": f"Review cash runway and net burn ({financials['net_burn']} per month)",
-                    "owner": "Finance Adviser" if "Finance Adviser" in selected_advisers else owner,
-                    "priority": "high", "source": "tenant_financial_snapshot"
-                })
-            if financials["overdue_receivables"] > 0:
-                actions.append({
-                    "title": f"Review overdue receivables ({financials['overdue_receivables']})",
-                    "owner": "Finance Adviser" if "Finance Adviser" in selected_advisers else owner,
-                    "priority": "medium", "source": "tenant_financial_snapshot"
-                })
+        # Numerical facts and safety gates are computed by the server.
+        # Business recommendations must originate in genuine model output.
+        actions = []
 
         visible_positions = "\n".join(
             f"{a['argument_id']} {a['adviser']}: {quoted_data('adviser_position',a['content'],300)}"
@@ -361,7 +345,7 @@ class CouncilEngine:
                 system_prompt="Synthesize the visible transcript, labelling assumptions. "+DATA_BOUNDARY,
                 format_json=True, **pilot_options(192)
             )
-        if pilot and (synthesis.get("simulated") or synthesis.get("output_limit_reached")):
+        if synthesis.get("simulated") or synthesis.get("output_limit_reached"):
             return finish_partial(synthesis.get("fallback_reason") or "synthesis_output_incomplete")
         structured = synthesis_record(synthesis, transcript, inventory)
         if conflict_present:
@@ -382,8 +366,7 @@ class CouncilEngine:
             summary = (
                 f"Offline council summary (no LLM inference). Topic: {topic}. "
                 f"Recorded financial facts: {facts} "
-                f"Suggested review tasks: {'; '.join(a['title'] for a in actions)}. "
-                "No independent agreement or disagreement established."
+                "No AI recommendation or independent agreement or disagreement established."
             )
         else:
             summary = ("AI-generated synthesis (unverified; review adviser positions): "
@@ -394,17 +377,15 @@ class CouncilEngine:
         meeting.synthesis_summary = summary
         meeting.areas_of_agreement = []
         meeting.areas_of_disagreement = disagreements
-        if conflict_present:
-            actions = [{"title": "Resolve conflicting tenant evidence before making a recommendation",
-                        "owner": owner, "priority": "high", "source": "tenant_evidence_conflict"}]
+        # Only model-selected evidence-linked text can become a proposed
+        # task. Conflicts block execution rather than generating new advice.
+        if not conflict_present and structured.get("status") == "linked_review":
+            actions = [{"title": argument["quote"], "owner": argument["adviser"],
+                        "priority": "medium", "source": "model_selected_argument",
+                        "argument_id": argument["id"]} for argument in structured["arguments"]]
         meeting.recommended_actions = actions
-        incomplete = (not synthesis.get("simulated") and bool(synthesis.get("output_limit_reached"))) or any(a["output_limit_reached"] for a in transcript)
-        mixed = any(a["simulated"] for a in transcript) and any(not a["simulated"] for a in transcript)
-        all_offline = bool(synthesis.get("simulated")) and all(a["simulated"] for a in transcript)
-        meeting.stage = "partial" if incomplete or mixed or (bool(synthesis.get("simulated")) != all(a["simulated"] for a in transcript)) else "completed"
-        meeting.structured_synthesis = {**structured, "execution_status": "deterministic_review" if all_offline else meeting.stage}
-        if meeting.stage == "partial":
-            meeting.recommended_actions = []
+        meeting.stage = "completed" if actions else "partial"
+        meeting.structured_synthesis = {**structured, "execution_status": meeting.stage}
         meeting.checkpoint_at = datetime.utcnow()
         meeting.completed_at = datetime.utcnow()
         db.commit()
@@ -435,7 +416,10 @@ class CouncilEngine:
         if not meeting:
             raise ValueError(f"Meeting {meeting_id} not found")
 
-        if meeting.stage != "completed" or meeting.founder_decision is not None:
+        if (meeting.stage != "completed" or meeting.founder_decision is not None
+                or (meeting.structured_synthesis or {}).get("simulated")
+                or not meeting.recommended_actions
+                or any(a.get("source") != "model_selected_argument" for a in meeting.recommended_actions)):
             raise ValueError("Meeting is not eligible for approval")
 
         structured = meeting.structured_synthesis or {}
