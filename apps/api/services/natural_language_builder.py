@@ -29,7 +29,7 @@ class NaturalLanguageBuilder:
             format_json=True
         )
         
-        if res.get("simulated"):
+        if res.get("simulated") or res.get("output_limit_reached"):
             raise HTTPException(status_code=503, detail="Workflow generation requires a working AI model; no workflow was created.")
         try:
             parsed = json.loads(res["content"])
@@ -63,7 +63,7 @@ class NaturalLanguageBuilder:
             format_json=True
         )
         
-        if res.get("simulated"):
+        if res.get("simulated") or res.get("output_limit_reached"):
             raise HTTPException(status_code=503, detail="Agent generation requires a working AI model; no agent was created.")
         try:
             parsed = json.loads(res["content"])
