@@ -67,7 +67,7 @@ def test_interrupted_meeting_persists_completed_checkpoint_and_blocks_approval()
         db.add(tenant);db.commit()
         async def execute():
             with patch("apps.api.services.council_engine.ollama_gateway.chat_complete",
-                       side_effect=[{"simulated":True,"content":"offline"},asyncio.CancelledError()]):
+                       side_effect=[{"simulated":False,"content":json.dumps({"position":"Review available evidence.","evidence":[],"forecast":None})},asyncio.CancelledError()]):
                 await council_engine.conduct_deliberation(db,tenant.id,"Review","custom","Review evidence",
                     ["Strategy Adviser","Operations Adviser"])
         with pytest.raises(asyncio.CancelledError):
