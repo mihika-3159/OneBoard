@@ -4,7 +4,7 @@ from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 import asyncio
-from apps.api.services.council_evidence import evidence_inventory, adviser_record, synthesis_record, references_current
+from apps.api.services.council_evidence import evidence_inventory, adviser_record, synthesis_record, references_current, evidence_options
 import json
 from apps.api.models.agent_council import CouncilMeeting, AdviserScorecard
 from apps.api.models.decision_evidence import Decision
@@ -135,7 +135,8 @@ class CouncilEngine:
             facts_conflict = True
         else:
             facts_conflict = False
-        evidence_text = quoted_data("tenant_evidence_inventory", json.dumps(inventory), 3000)
+        options=evidence_options(inventory)
+        evidence_text = quoted_data("tenant_evidence_inventory", json.dumps({label:row["text"] for label,row in options.items()}), 3000)
         if facts_conflict:
             evidence_text += " Unresolved conflicting records exist; do not infer consensus."
         financials = self._calculate_deterministic_financials(db, business_id)
@@ -193,7 +194,9 @@ class CouncilEngine:
                         f"Topic: {topic}\nRecorded financial facts: {facts}\n"
                         f"Focus: {role['focus']}.\n"
                         f"{evidence_text}\n"
-                        'Return JSON {"position":"at most 80 words", "citations":[{"id":"inventory id","quote":"exact text"}], "forecast":null}. '
+                        'Return one compact JSON object with keys position, evidence, forecast. '
+                        'Example shape: {"position":"at most 80 words","evidence":["E1"],"forecast":null}. '
+                        'Select only relevant evidence labels that actually appear in the inventory; use [] if none. '
                         'Only if records support a measurable prospective forecast, optionally give forecast={"metric":"name","point":1,"lower":0,"upper":2,"confidence":0.8,"days":30}; '
                         "otherwise use null. Label assumptions. Do not invent numeric targets."
                     )}],
@@ -217,6 +220,7 @@ class CouncilEngine:
                 "citations": verified["citations"] if verified else [],
                 "forecast_proposal": verified["forecast_proposal"] if verified else None,
                 "provider_model": res.get("model"),
+                "fallback_reason": res.get("fallback_reason"),
                 "evidence_status": verified["evidence_status"] if verified else "unsupported",
                 "adviser": name, "role": role["title"],
                 "department": role["department"], "stage": "independent_analysis",
@@ -292,7 +296,8 @@ class CouncilEngine:
             f"{a['argument_id']} {a['adviser']}: {quoted_data('adviser_position',a['content'],300)}"
             for a in transcript if a.get("argument_id")
         )
-        argument_links = [{"id":a["argument_id"],"citations":[c["id"] for c in a.get("citations",[])]}
+        labels={row["id"]:label for label,row in evidence_options(inventory).items()}
+        argument_links = [{"id":a["argument_id"],"evidence":[labels[c["id"]] for c in a.get("citations",[]) if c["id"] in labels]}
                           for a in transcript if a.get("argument_id")]
         checkpoint("synthesis")
         with inference_tenant(business_id):
@@ -302,8 +307,9 @@ class CouncilEngine:
                     f"Actual adviser positions:\n{visible_positions}\n"
                     f"Challenges: {'; '.join(challenge_summaries)[:600] if challenge_summaries else 'Not performed'}\n"
                     f"{evidence_text}\nArgument evidence links: {quoted_data('argument_inventory',json.dumps(argument_links),1200)}\n"
-                    'Return JSON {"arguments":[{"id":"argument ID","quote":"exact adviser words"}],"citations":[{"id":"record ID","quote":"exact record words"}]}. '
-                    "Select only linked evidence; no invented claims, numeric targets or consensus."
+                    'Return compact JSON with argument_ids and evidence arrays, e.g. {"argument_ids":["argument-1"],"evidence":["E1"]}. '
+                    "Select only existing argument IDs with linked evidence labels from the supplied argument inventory. "
+                    "If none qualify, return both arrays empty. No invented claims, numeric targets or consensus."
                 )}],
                 system_prompt="Synthesize the visible transcript, labelling assumptions. "+DATA_BOUNDARY,
                 format_json=True

@@ -61,8 +61,9 @@ def main():
                 transcript=council.get("deliberation_transcript",[])
                 synthesis=council.get("structured_synthesis") or {}
                 evidence["checks"]["council"]={"stage":council.get("stage"),
-                    "advisers":[{k:a.get(k) for k in ("adviser","provider_model","source","simulated","output_limit_reached")} for a in transcript],
+                    "advisers":[{k:a.get(k) for k in ("adviser","provider_model","source","simulated","output_limit_reached","fallback_reason")} for a in transcript],
                     "synthesis":{k:synthesis.get(k) for k in ("simulated","provider_protocol","provider_model","output_limit_reached","fallback_reason")}}
+                print(json.dumps(evidence,sort_keys=True))
                 assert council.get("stage")=="completed", "Council did not complete"
                 assert transcript and all(a.get("simulated") is False and a.get("provider_model")==MODEL and a.get("source")=="huggingface_zerogpu_pilot" for a in transcript),"Adviser inference failed"
                 assert synthesis.get("simulated") is False and synthesis.get("provider_model")==MODEL and synthesis.get("provider_protocol")=="huggingface_zerogpu_pilot","Synthesis inference failed"

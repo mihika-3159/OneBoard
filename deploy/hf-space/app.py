@@ -2,6 +2,8 @@ import spaces
 import json
 import gradio as gr
 import torch
+from lmformatenforcer import JsonSchemaParser
+from lmformatenforcer.integrations.transformers import build_transformers_prefix_allowed_tokens_fn
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 MODEL_ID="Qwen/Qwen2.5-1.5B-Instruct"
@@ -41,8 +43,14 @@ def generate(raw):
     if length+limit>4096:raise gr.Error("Pilot context limit exceeded")
     if not torch.cuda.is_available():raise gr.Error("No real GPU available")
     inputs={k:v.to("cuda") for k,v in inputs.items()}
+    # Constrain token generation itself, not a post-hoc replacement of output.
+    # The server still rejects incomplete or invalid JSON.
+    generation={}
+    if structured:
+        generation["prefix_allowed_tokens_fn"]=build_transformers_prefix_allowed_tokens_fn(
+            tokenizer,JsonSchemaParser({"type":"object"}))
     with torch.inference_mode():
-        result=model.generate(**inputs,max_new_tokens=limit,do_sample=False,pad_token_id=tokenizer.eos_token_id)
+        result=model.generate(**inputs,max_new_tokens=limit,do_sample=False,pad_token_id=tokenizer.eos_token_id,**generation)
     generated=result[0,length:]
     content=tokenizer.decode(generated,skip_special_tokens=True).strip()
     if not content:raise gr.Error("Empty completion")

@@ -107,13 +107,29 @@ def parse_object(value):
         return None
 
 
+def evidence_options(inventory):
+    """Short request-scoped selection labels, never persisted as evidence IDs."""
+    return {f"E{i}": {"id": ref, "text": row["text"]} for i,(ref,row) in enumerate(inventory.items(),1)}
+
+
+def selected_citations(selection, inventory):
+    """Resolve model-selected labels to actual exact record text, never invent quotes."""
+    if not isinstance(selection,list) or len(selection)>8 or any(not isinstance(x,str) for x in selection):
+        return None
+    options=evidence_options(inventory)
+    if len(set(selection))!=len(selection) or any(x not in options for x in selection):
+        return None
+    return validate_citations([{"id":options[x]["id"],"quote":options[x]["text"]} for x in selection],inventory)
+
+
 def adviser_record(result, inventory):
     if result.get("simulated") or result.get("output_limit_reached"):
         return None
     obj = parse_object(result.get("content"))
     if not obj or not isinstance(obj.get("position"), str) or not 1 <= len(obj["position"]) <= 1000:
         return None
-    refs = validate_citations(obj.get("citations"), inventory)
+    refs = (selected_citations(obj["evidence"], inventory) if "evidence" in obj
+            else validate_citations(obj.get("citations"), inventory))
     if refs is None:
         return None
     forecast = obj.get("forecast")
@@ -144,7 +160,22 @@ def synthesis_record(result, transcript, inventory):
     if result.get("simulated") or result.get("output_limit_reached"):
         return default
     obj = parse_object(result.get("content"))
-    if not obj or not isinstance(obj.get("arguments"), list) or not 1 <= len(obj["arguments"]) <= 9:
+    if not obj:
+        return default
+    # Extractive selection protocol: the model chooses IDs, the server
+    # copies only already-validated adviser text and tenant record text.
+    if "argument_ids" in obj:
+        ids=obj["argument_ids"]
+        if (not isinstance(ids,list) or not 1<=len(ids)<=9
+                or any(not isinstance(x,str) or x not in usable for x in ids)
+                or len(set(ids))!=len(ids)):
+            return default
+        selected=selected_citations(obj.get("evidence"),inventory)
+        if not selected:
+            return default
+        obj={"arguments":[{"id":key,"quote":usable[key]["content"][:300]} for key in ids],
+             "citations":[{"id":entry["id"],"quote":entry["quote"]} for entry in selected]}
+    if not isinstance(obj.get("arguments"), list) or not 1 <= len(obj["arguments"]) <= 9:
         return default
     refs = validate_citations(obj.get("citations"), inventory)
     if not refs:

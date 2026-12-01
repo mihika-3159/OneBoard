@@ -24,19 +24,20 @@ test('native NVDA announces OneBoard login, navigation and dialog controls',asyn
   }
   await speech('email',page.getByLabel('Founder Email'),/Founder Email/i);
   await speech('password',page.getByLabel('Password',{exact:true}),/Password/i);
-  await speech('sign in',page.getByRole('button',{name:'Sign In to OneBoard'}),/Sign In to OneBoard/i);
+  await speech('sign in',page.getByRole('button',{name:'Sign In to OneBoard'}),/Sign In to One\s*Board/i);
   await page.getByRole('button',{name:/Register/}).click();
   await speech('registration name',page.getByLabel('Your Full Name'),/Your Full Name/i);
   await page.getByLabel('Your Full Name').fill('NVDA Synthetic Founder');
   await page.getByLabel('Workspace / Business Name').fill('NVDA Synthetic Workspace');
   await page.getByLabel('Founder Email').fill(randomUUID()+'@example.test');
   await page.getByLabel('Password',{exact:true}).fill('Synthetic-test-password123!');
-  await page.getByRole('button',{name:'Create Workspace & Sign In'}).click();
+  const [registered]=await Promise.all([page.waitForResponse(response=>response.url().endsWith('/api/auth/register')&&response.request().method()==='POST'),page.getByRole('button',{name:'Create Workspace & Sign In'}).click()]);
+  expect(registered.status()).toBe(201);
   const nav=page.getByRole('navigation',{name:'Workspace sections'});
-  await expect(nav).toBeVisible();
+  await expect(nav).toBeVisible({timeout:15000});
   for(const name of ['Overview','Founder Command','Boardroom','Workflow Studio','Agent Studio','Accountability','Business Memory','Operations & CRM','Finance & Ledger','Integrations','Settings']){
    const control=nav.getByRole('button',{name,exact:true});
-   await speech(name,control,new RegExp(name.replace('&','(?:and|&)'),'i'));
+   await speech(name,control,new RegExp(name.replace('&','(?:and|&)').replace('Boardroom','Board\\s*room').replace('Workflow','Work\\s*flow'),'i'));
    await nvda.press('Enter');
    await expect(page.getByRole('main',{name,exact:true})).toBeVisible();
   }

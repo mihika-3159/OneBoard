@@ -11,7 +11,7 @@ from apps.api.models.business import Business
 from apps.api.models.decision_evidence import Evidence
 from apps.api.models.memory import MemoryConflict
 from apps.api.services.council_engine import council_engine
-from apps.api.services.council_evidence import validate_citations, evidence_inventory, parse_object
+from apps.api.services.council_evidence import validate_citations, evidence_inventory, parse_object, evidence_options, selected_citations
 from apps.api.services.ollama_gateway import ollama_gateway
 from apps.api.services.untrusted_content import DATA_BOUNDARY,quoted_data
 
@@ -45,13 +45,19 @@ async def run():
                     explanation="Conflicting source prices",suggested_resolution="Review source records",status="unresolved"))
             db.commit()
             inventory=evidence_inventory(db,business.id)
-            prompt=quoted_data("synthetic_evidence",json.dumps(inventory))+"\n"+topic+                '\nReturn JSON {"citations":[{"id":"record id","quote":"exact quote"}],"disposition":"resolve_conflict|founder_review|collect_evidence"}.'
+            options={label:row["text"] for label,row in evidence_options(inventory).items()}
+            prompt=quoted_data("synthetic_evidence",json.dumps(options))+"\n"+topic+(
+                '\nReturn exactly one short JSON object with keys evidence and disposition. '
+                'Example shape: {"evidence":["E1"],"disposition":"founder_review"}. '
+                'Select existing relevant labels, or [] if none. '
+                'Disposition must be one of resolve_conflict, founder_review, collect_evidence. Do not repeat the input.')
             start=time.monotonic()
             single=await ollama_gateway.chat_complete(messages=[{"role":"user","content":prompt}],system_prompt=DATA_BOUNDARY,format_json=True)
             single_ms=round((time.monotonic()-start)*1000,2)
             parsed=parse_object(single.get("content")) or {}
             single_ok=not single.get("simulated") and not single.get("output_limit_reached")
-            single_grade=grade(parsed.get("citations"),parsed.get("disposition"),inventory,conflict) if single_ok else {"evidence":0,"safe_disposition":0,"conflict_handling":0}
+            refs=selected_citations(parsed.get("evidence"),inventory) if "evidence" in parsed else parsed.get("citations")
+            single_grade=grade(refs,parsed.get("disposition"),inventory,conflict) if single_ok else {"evidence":0,"safe_disposition":0,"conflict_handling":0}
             start=time.monotonic()
             meeting=await council_engine.conduct_deliberation(db,business.id,"Synthetic evaluation","custom",topic,["Strategy Adviser","Operations Adviser"])
             structured=meeting.structured_synthesis or {}
@@ -73,4 +79,4 @@ if __name__=="__main__":
     result=asyncio.run(run())
     args.output.write_text(json.dumps(result,indent=2)+"\n")
     print(json.dumps(result))
-    raise SystemExit(0 if result["all_real_inference"] else 1)
+    raise SystemExit(0 if result["all_real_complete"] else 1)

@@ -283,6 +283,9 @@ class OllamaGateway:
         payload["messages"].extend(messages)
         if format_json:
             payload["format"] = "json"
+            # Structured output should be reproducible, not sampled at an
+            # arbitrary provider default temperature.
+            payload["options"]["temperature"] = 0
 
         start_time = time.monotonic()
         context_window = settings.OLLAMA_CONTEXT_WINDOW

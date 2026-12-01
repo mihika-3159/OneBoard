@@ -1,11 +1,6 @@
 name: OneBoard authenticated ZeroGPU application acceptance
 on:
   workflow_dispatch:
-  push:
-    branches: [fix/p0-auth-tenant-isolation]
-    paths:
-      - 'scripts/verify_hf_application.py'
-      - '.github/workflows/hf-application.yml'
 permissions:
   contents: read
 concurrency:

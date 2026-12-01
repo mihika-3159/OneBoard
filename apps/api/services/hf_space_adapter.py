@@ -10,6 +10,10 @@ REVISION="775b11afaf83e0dc75bd5abaf90133e47b3ec082"
 MAX_OUTPUT=768
 MAX_BODY=262144
 
+class HFGenerationRejected(ProviderUnavailable):
+    """The accepted remote event failed; never replay it automatically."""
+
+
 class HFSpaceAdapter:
     protocol="huggingface_zerogpu_pilot"
     def __init__(self,origin,token):
@@ -66,7 +70,7 @@ class HFSpaceAdapter:
                         if len(line)>MAX_BODY:raise ValueError("Oversized response")
                         if line.startswith("event:"):kind=line[6:].strip()
                         elif line.startswith("data:") and kind=="error":
-                            raise ProviderUnavailable("HF inference rejected")
+                            raise HFGenerationRejected("HF inference event rejected")
                         elif line.startswith("data:") and kind=="complete":
                             values=json.loads(line[5:].strip())
                             if not isinstance(values,list) or len(values)!=1 or not isinstance(values[0],dict):
