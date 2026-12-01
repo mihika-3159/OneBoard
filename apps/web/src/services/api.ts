@@ -349,6 +349,9 @@ export const api = {
           if (event.error) throw new Error(event.error);
           if (Object.prototype.hasOwnProperty.call(event, 'result')) {
             final = {result: event.result};
+          } else if (typeof event.progress === 'string') {
+            // Validated results are delivered only after inference finishes.
+            continue;
           } else {
             if (typeof event.delta !== 'string') throw new Error('Invalid generation event');
             append(event.delta);
