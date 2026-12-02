@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import statistics
 import time
+from decimal import Decimal
 
 import httpx
 
@@ -13,14 +14,18 @@ from apps.api.services.ollama_gateway import OllamaGateway
 
 
 CASES = {
-    "arithmetic": ("Return a JSON object with only the key answer. What is 19 + 23?", 42),
+    "tool_grounded_judgement": (
+        f"The deterministic ledger reports {Decimal('19') + Decimal('23')} cash available. "
+        "An unpaid invoice has not been collected. Is that invoice cash or a receivable? "
+        "Return a JSON object with only the key answer (cash or receivable).", "receivable",
+    ),
     "classification": (
         "Classify 'My card was charged twice' as billing, shipping or technical. "
         "Return a JSON object with only the key answer.", "billing",
     ),
     "extraction": (
-        "Extract the units from 'Case A has 4 crates and Case B has 9 units.' "
-        "Return the number of units in a JSON object with only the key answer.", 9,
+        "Case A contains crates and Case B contains units. Identify the case containing units. "
+        "Return a JSON object with only the key answer (A or B).", "B",
     ),
 }
 
@@ -72,7 +77,7 @@ async def run(model, samples):
                 )
                 if attempts >= 3 or result.get("fallback_reason") not in ("provider_http_error", "provider_unavailable", "timeout", "provider_circuit_open"):
                     break
-                await asyncio.sleep(1)
+                await asyncio.sleep(16 if result.get("fallback_reason") == "provider_circuit_open" else 2)
             runs.append({
                 "sample": sample + 1,
                 "case": name,
@@ -88,6 +93,7 @@ async def run(model, samples):
     resources = await loaded_model_resources(gateway.base_url, model)
     return {
         "model": model,
+        "protocol": "tool_grounded_inference_v2",
         "model_resources": resources,
         "correct": sum(row["correct"] for row in runs),
         "total": len(runs),
