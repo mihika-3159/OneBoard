@@ -68,7 +68,13 @@ test('real command, workflow, agent, boardroom and settings controls operate on 
   ]);
   expect(stream.status()).toBe(200);
   expect(stream.headers()['content-type']).toContain('application/x-ndjson');
-  await expect(page.getByText(/^Offline simulated response: Ollama inference was unavailable/)).toBeVisible();
+  const events=(await stream.text()).trim().split('\n').map(line=>JSON.parse(line));
+  expect(events.some(event=>event.delta || event.error)).toBe(false);
+  const result=events.at(-1).result;
+  expect(result.simulated).toBe(true);
+  expect(result.analysis_status).toBe('unavailable');
+  expect(result.deterministic_tool_results).toBeNull();
+  await expect(page.getByText('Inference unavailable; no recommendation was generated.',{exact:true})).toBeVisible();
   await tab(page,'Boardroom');
   await page.getByRole('button',{name:'Convene New Meeting'}).click();
   await expect(page.getByRole('heading',{name:'Convene AI Executive Council'})).toBeVisible();
