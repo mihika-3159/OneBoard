@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install isolated diagnostic SDK
-        run: 'python -m pip install --only-binary=:all: huggingface_hub==2.5.0'
+        run: 'python -m pip install --only-binary=:all: huggingface_hub==2.5.0 httpx==0.28.1'
       - name: Inspect authenticated runtime logs and quota without generating
         env:
           HF_TOKEN: ${{ secrets.HF_SPACE_DEPLOY_TOKEN }}
