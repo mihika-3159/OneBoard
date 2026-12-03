@@ -174,6 +174,28 @@ def test_reviewer_prompt_distinguishes_support_from_missing_evidence(setup,monke
     done=asyncio.run(rt.run_remaining(db,a,run.id))
     assert done.status=="completed" and done.tool_results[-1]["data"]["review_verdict"]=="support"
     prompt=calls[-1]["messages"][0]["content"]
-    assert "Choose support when the conclusion is consistent" in prompt
+    assert "If the conclusion agrees with the records, choose support" in prompt
     assert "Earlier conclusions to assess" in prompt and "churn_risk" in prompt
     assert '"verdict":"revise"' not in prompt
+
+
+def test_compact_qualitative_review_requires_no_numeric_fields(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    calls=fake(monkeypatch,[response({"analysis":"The records show a customer at risk."}),
+        response({"analysis":"The risk status supports the conclusion.","verdict":"support","references":["A1"]})])
+    run=rt.plan_run(db,a,one,"Inspect customer risk",[step(one,"read_crm"),step(one,"analyze"),step(two,"review")],"compact-review")
+    done=asyncio.run(rt.run_remaining(db,a,run.id))
+    assert done.status=="completed"
+    data=done.tool_results[-1]["data"]
+    assert data["review_verdict"]=="support" and data["facts"]==[] and data["calculations"]==[]
+    assert "omit facts and calculations" in calls[-1]["messages"][0]["content"]
+
+
+def test_readable_identifiers_are_unique_and_exact(setup):
+    db,a,_,(one,two,foreign)=setup
+    options,_=rt.planner_options(db,a,one,[two])
+    assert options["Reader/read_crm"]["agent_id"]==one
+    assert options["Reviewer/review"]["agent_id"]==two
+    db.get(CustomAgent,two).name="Reader";db.commit()
+    options,_=rt.planner_options(db,a,one,[two])
+    assert "AgentSlot1/read_crm" in options and "AgentSlot2/review" in options

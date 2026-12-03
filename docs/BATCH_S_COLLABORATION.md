@@ -19,3 +19,7 @@ Live evidence is emitted by the Batch S workflow; no result is claimed until a c
 ## First live screen and protocol revision
 
 The first live Batch S screen completed all seven real GPU requests but scored 1/5 for both models. The candidate challenged the incorrect handoff but failed the valid-plan and correct-support criteria. Protocol v2 shortens the plan catalogue, removes answer-shaped examples, distinguishes the review task from the original investigation, and explicitly defines support, revise and insufficient evidence. It records bounded synthetic output for failure diagnosis. The fixtures, five criteria, threshold and model pins remain unchanged; repeated results on these development fixtures are not independent holdout evidence.
+
+## Protocol v3
+
+V2 produced completed GPU responses but 1/5 and 0/5 respectively. The candidate used readable agent/tool names rather than opaque labels and emitted nonnumeric CRM fields in a numerical fact array. V3 uses exact, unique readable operation identifiers, explicitly accounts for the cost of repeated reads, distinguishes original question from the specific claim under review, and permits a compact qualitative response only when no numeric operands are available. Invalid supplied numerical fields still fail closed. Fixtures and acceptance thresholds remain unchanged.

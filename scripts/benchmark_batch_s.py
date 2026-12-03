@@ -164,7 +164,7 @@ def main():
         restore(api,token)
         print("Original private ZeroGPU baseline restored")
         return 0
-    report={"protocol":"batch_s_collaboration_v2","synthetic_only":True,
+    report={"protocol":"batch_s_collaboration_v3","synthetic_only":True,
             "baseline_retained":False,"models":{},"accepted":False}
     try:
         origin=restore(api,token)
