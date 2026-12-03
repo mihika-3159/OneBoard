@@ -26,15 +26,36 @@ class HFGenerationRejected(ProviderUnavailable):
         super().__init__("HF inference event rejected: "+reason)
 
 
+DIAGNOSTIC_REASONS = frozenset({"quota_or_rate_limit","gpu_out_of_memory","invalid_structured_output",
+    "provider_timeout","gpu_allocation","gpu_duration_limit","cuda_runtime","context_limit",
+    "grammar_or_tokenizer","worker_failure","invalid_request","opaque_event_error"})
+
 def event_error_reason(detail):
     """Only allowlisted classifications, never raw remote messages."""
     detail=detail.lower()
-    if "quota" in detail or "rate limit" in detail or "gpu time" in detail:
+    marked=re.search(r"oneboard_diagnostic:([a-z_]+)",detail)
+    if marked and marked.group(1) in DIAGNOSTIC_REASONS:
+        return marked.group(1)
+    if "illegal duration" in detail or ("duration" in detail and "exceed" in detail and "limit" in detail):
+        return "gpu_duration_limit"
+    if "quota" in detail or "rate limit" in detail or "gpu time" in detail or "too many requests" in detail:
         return "quota_or_rate_limit"
     if "out of memory" in detail:
         return "gpu_out_of_memory"
-    if "json object" in detail or "structured" in detail:
+    if "json object" in detail or "structured" in detail or "empty completion" in detail:
         return "invalid_structured_output"
+    if "context limit" in detail or "context length" in detail:
+        return "context_limit"
+    if "no real gpu" in detail or re.search(r"gpu.*(?:allocat|unavailable|not available|busy)",detail):
+        return "gpu_allocation"
+    if "cuda error" in detail or "cuda driver" in detail or "cuda initialization" in detail or "illegal memory" in detail:
+        return "cuda_runtime"
+    if "lmformatenforcer" in detail or "prefix_allowed_tokens" in detail or "tokenizer" in detail:
+        return "grammar_or_tokenizer"
+    if "broken pipe" in detail or re.search(r"worker.*(?:died|crash|fail)|process.*(?:killed|terminated)",detail):
+        return "worker_failure"
+    if "invalid or oversized generation request" in detail:
+        return "invalid_request"
     if "timeout" in detail or "timed out" in detail:
         return "provider_timeout"
     return "opaque_event_error"
@@ -146,6 +167,17 @@ class HFSpaceAdapter:
                             if not isinstance(values,list) or len(values)!=1 or not isinstance(values[0],dict):
                                 raise ValueError("Invalid inference envelope")
                             out=values[0]
+                            # Temporary private diagnostic deployments can return
+                            # a typed failure instead of an opaque Gradio event.
+                            # Never count the envelope as generation or replay it.
+                            if set(out)=={"diagnostic_error"}:
+                                reason=out["diagnostic_error"]
+                                if not isinstance(reason,str) or reason not in DIAGNOSTIC_REASONS:
+                                    reason="opaque_event_error"
+                                if reason=="quota_or_rate_limit":
+                                    self._cooldown()
+                                    raise HFQuotaUnavailable("HF quota unavailable")
+                                raise HFGenerationRejected(reason)
                             if out.get("model")!=self.expected_model or out.get("revision")!=self.expected_revision or out.get("device")!="cuda":
                                 raise ProviderIdentityUnavailable("Unverified model or GPU")
                             text=out.get("content")

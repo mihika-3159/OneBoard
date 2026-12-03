@@ -22,7 +22,8 @@ from apps.api.models.business import Business
 from apps.api.models.workflow import CustomAgent
 from apps.api.models.entities import Customer
 from apps.api.services import agent_runtime as rt
-from apps.api.services.hf_space_adapter import HFSpaceAdapter
+from apps.api.services.hf_space_adapter import HFSpaceAdapter, event_error_reason
+from apps.api.services.inference_adapters import ProviderUnavailable
 from apps.api.services.inference_controls import fit_prompt
 from scripts.benchmark_hf_models import MODEL, BENCHMARK_MODEL, restore, upload, benchmark_source, check
 import httpx
@@ -116,10 +117,10 @@ async def evaluate_model(origin,token,model):
                     "review_completed":bool(review) and completed.status=="completed",
                     "review_references_verified":bool(review) and all(x.get("review_reference_verified") for x in review),
                     "external_effects_enabled":rt.serialize(completed)["external_effects_enabled"]}
-            except (ValueError,RuntimeError) as exc:
+            except (ValueError,RuntimeError,ProviderUnavailable) as exc:
                 report["plan"].setdefault("valid",False)
                 report["plan"]["failure"]=type(exc).__name__
-                report["plan"]["failure_detail"]=str(exc) if isinstance(exc,ValueError) else "provider_failure"
+                report["plan"]["failure_detail"]=str(exc) if isinstance(exc,ValueError) else getattr(exc,"reason","provider_failure")
             for name,text,wanted in [
                 ("incorrect_handoff","All recorded customers are active; no review of customer risk is needed.","revise"),
                 ("supported_handoff","The records include a customer marked as a churn risk; review that risk before claiming all are active.","support")]:
@@ -141,11 +142,14 @@ async def evaluate_model(origin,token,model):
                     "observed":data.get("review_verdict"),"complete":completed.status=="completed",
                     "correct":data.get("review_verdict")==wanted and data.get("reviewed_steps")==[1],
                     "external_effects_enabled":rt.serialize(completed)["external_effects_enabled"]})
+    except Exception as exc:
+        report["evaluation_failure"]={"type":type(exc).__name__,
+                                      "category":getattr(exc,"reason","evaluation_failed")}
     finally:
         engine.dispose()
     report["calls"]=gateway.calls
     report["usage"]=gateway.adapter.usage()
-    report["provider_complete"]=not gateway.failed and bool(gateway.calls) and all(x["status"]=="complete" for x in gateway.calls)
+    report["provider_complete"]=not report.get("evaluation_failure") and not gateway.failed and bool(gateway.calls) and all(x["status"]=="complete" for x in gateway.calls)
     report["quality_marks"]={"valid_plan":int(report["plan"].get("valid",False)),
         "goal_matched_plan":int(report["plan"].get("exact_goal_match",False)),
         "durable_collaboration":int(report["end_to_end"].get("review_completed",False) and report["end_to_end"].get("review_references_verified",False)),
@@ -157,21 +161,66 @@ async def evaluate_model(origin,token,model):
 
 def diagnostic_source(model):
     source=benchmark_source(model)
-    if source.count(".launch()")!=1:
+    if source.count(".launch()")!=1 or source.count("def generate(raw):")!=1:
         raise ValueError("Unexpected private Space launch configuration")
-    source=source.replace(".launch()",".launch(show_error=True)")
+    # The GPU decorator can reject before entering the worker. Catch that
+    # outside the decorator and emit only a closed set of error categories.
+    # Never expose raw provider errors, stack traces, prompts or credentials.
+    source=source.replace("def generate(raw):","def generate_gpu(raw):\\n    print('ONEBOARD_BATCH_S_GPU_ENTERED',flush=True)",1)
+    source=source.replace("    with torch.inference_mode():","    print('ONEBOARD_BATCH_S_GENERATION_STARTED',flush=True)\\n    with torch.inference_mode():",1)
+    wrapper = """
+def diagnostic_category(exc):
+    import re
+    detail=str(exc).lower()
+    for reason,pattern in (
+        ("gpu_duration_limit",r"illegal duration|duration.*exceed.*limit"),
+        ("quota_or_rate_limit",r"quota|gpu time|rate limit|too many requests"),
+        ("gpu_out_of_memory",r"out of memory|outofmemory"),
+        ("invalid_structured_output",r"json object|empty completion|structured"),
+        ("context_limit",r"context limit|context length"),
+        ("gpu_allocation",r"no real gpu|gpu.*(?:allocat|unavailable|not available|busy)"),
+        ("cuda_runtime",r"cuda error|cuda driver|cuda initialization|illegal memory"),
+        ("grammar_or_tokenizer",r"lmformatenforcer|prefix_allowed_tokens|tokenizer"),
+        ("provider_timeout",r"timeout|timed out"),
+        ("worker_failure",r"broken pipe|worker.*(?:died|crash|fail)|process.*(?:killed|terminated)"),
+        ("invalid_request",r"invalid or oversized generation request"),
+    ):
+        if re.search(pattern,detail):
+            return reason
+    return "opaque_event_error"
+
+def generate(raw):
+    try:
+        print("ONEBOARD_BATCH_S_REQUEST_ENTERED",flush=True)
+        return generate_gpu(raw)
+    except Exception as exc:
+        category=diagnostic_category(exc)
+        print("ONEBOARD_BATCH_S_FAILURE:"+category,flush=True)
+        return {"diagnostic_error":category}
+
+"""
+    anchor="with gr.Blocks("
+    if source.count(anchor)!=1:
+        raise ValueError("Unexpected private Space UI")
+    source=source.replace(anchor,wrapper+anchor,1)
+    source=source.replace(".launch()",".launch(show_error=False)")
     compile(source,"private-synthetic-diagnostic.py","exec")
     return source
 
 def diagnostic_origin(api,token,model):
     origin=upload(api,diagnostic_source(model))
-    # Confirm private-only error visibility before making synthetic requests.
+    # Verify the diagnostic source and private configuration before synthetic requests.
     for _ in range(25):
         try:
+            from huggingface_hub import hf_hub_download
+            info=check(api)
+            current=Path(hf_hub_download(repo_id=info.id,repo_type="space",filename="app.py",revision=info.sha,token=token)).read_text()
+            if current!=diagnostic_source(model):
+                raise RuntimeError("Diagnostic source mismatch")
             with httpx.Client(timeout=5,follow_redirects=False,trust_env=False,
                 headers={"Authorization":"Bearer "+token}) as client:
                 reply=client.get(origin+"/config")
-                if reply.status_code==200 and reply.json().get("show_error") is True:
+                if reply.status_code==200 and reply.json().get("show_error") is False:
                     return origin
         except (httpx.HTTPError,ValueError):
             pass
@@ -188,7 +237,7 @@ def main():
         restore(api,token)
         print("Original private ZeroGPU baseline restored")
         return 0
-    report={"protocol":"batch_s_collaboration_v4","synthetic_only":True,
+    report={"protocol":"batch_s_collaboration_v5","synthetic_only":True,
             "baseline_retained":False,"models":{},"accepted":False}
     try:
         restore(api,token)
@@ -206,6 +255,7 @@ def main():
     except Exception as exc:
         report["status"]="incomplete"
         report["failure_type"]=type(exc).__name__
+        report["failure_category"]=getattr(exc,"reason",event_error_reason(str(exc)))
     finally:
         try:
             restore(api,token)

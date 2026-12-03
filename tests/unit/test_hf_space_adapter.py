@@ -103,3 +103,28 @@ def test_event_error_classification_does_not_disclose_remote_text():
     assert event_error_reason("null")=="opaque_event_error"
     assert event_error_reason("secret payload")=="opaque_event_error"
     assert "secret payload" not in str(HFGenerationRejected(event_error_reason("secret payload")))
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason,expected",[("gpu_duration_limit","gpu_duration_limit"),
+    ("cuda_runtime","cuda_runtime"),("context_limit","context_limit"),("secret arbitrary detail","opaque_event_error")])
+async def test_diagnostic_failure_envelope_never_counts_as_generation(monkeypatch,reason,expected):
+    from apps.api.services.hf_space_adapter import HFGenerationRejected
+    adapter=HFSpaceAdapter("https://fixture.hf.space","hf_fixture")
+    seen=[]
+    def handler(req):
+        seen.append(req.method)
+        if req.method=="POST":return httpx.Response(200,json={"event_id":"fixture-event"})
+        return httpx.Response(200,text="event: complete\\ndata: "+json.dumps([{"diagnostic_error":reason}])+"\\n\\n")
+    monkeypatch.setattr(adapter,"_client",lambda:httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    with pytest.raises(HFGenerationRejected) as exc:
+        await adapter.send(None,adapter.origin,"/api/chat",{"model":MODEL,"messages":[],"options":{"num_predict":64}},None)
+    assert exc.value.reason==expected and not adapter.verified and adapter.usage()["completed"]==0
+    assert seen==["POST","GET"]
+
+def test_diagnostic_classification_is_allowlisted():
+    from apps.api.services.hf_space_adapter import event_error_reason
+    assert event_error_reason("GPU allocation failed")=="gpu_allocation"
+    assert event_error_reason("Pilot context limit exceeded")=="context_limit"
+    assert event_error_reason("Illegal duration requested")=="gpu_duration_limit"
+    assert event_error_reason("oneboard_diagnostic:cuda_runtime")=="cuda_runtime"
+    assert event_error_reason("oneboard_diagnostic:private_data")=="opaque_event_error"

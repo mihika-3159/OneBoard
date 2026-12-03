@@ -27,3 +27,7 @@ V2 produced completed GPU responses but 1/5 and 0/5 respectively. The candidate 
 ## Protocol v4
 
 Two v3 runs reproduced an over-budget baseline plan and then an opaque provider rejection; 7B was not evaluated. V4 offers bounded operation bundles built only from permissions and step budgets, preserving model selection of relevant operations and collaborators. Each agent can be selected at most once. Manual planning remains available for larger or atypical sequences. The live synthetic evaluation temporarily enables error reporting on the already private Space, restores the baseline in finally and uses the existing independent restoration job. No failed accepted event is replayed. Criteria, fixtures, pinned models and pass threshold are unchanged.
+
+## Protocol v5: provider diagnostic preservation
+
+V4 passed all 56 focused tests and all seven general CI workflows but an uncaught ProviderUnavailable subtype prevented the report from retaining attempted model evidence. V5 preserves partial results and allowlisted failure categories, and temporarily wraps the existing GPU callback with a private, sanitized failure envelope. No raw error text is exposed, no rejected generation counts as successful, and no accepted event is replayed. The original Space source is restored independently. The planning and review criteria are unchanged.
