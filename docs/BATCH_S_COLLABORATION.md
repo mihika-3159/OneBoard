@@ -1,0 +1,37 @@
+# Batch S: bounded agent autonomy and independent review
+
+## Scope and acceptance
+
+Batch R established 5/10 versus 7/10 on six synthetic cases (1.5B versus 7B), with 13.648 s versus 9.378 s measured GPU generation. The larger model remains an evaluation candidate, not a production promotion.
+
+Batch S adds a founder-confirmed planner and an independent review checkpoint to the existing tenant-isolated durable runtime. Planning uses a model-selected list of available step labels, never a free-form executable command. Model output cannot change permissions, approve actions, or grant access. The founder sees and confirms the plan using the existing run endpoint. The existing lease, fencing, cancellation, idempotency, storage, deadline and step budgets are retained.
+
+The planner offers at most three selected collaborators, the first four granted active memory documents per agent (other granted documents remain available in manual plans), and at most twelve steps. An independent review requires a distinct earlier analyst. The reviewer's own active grants and the prior source's unchanged configuration must cover every data checkpoint used by the original analyst. Earlier conclusions are unverified quoted data, not instructions. Numeric claims are withheld; all arithmetic uses deterministic Decimal expressions. A review never constitutes independently verified truth or external authorization.
+
+Acceptance requires:
+- Focused collaboration and arithmetic tests, including invalid plans, forged references, revoked access, cross-tenant attempts and prohibited arithmetic.
+- Existing general CI and browser regressions.
+- Live private ZeroGPU evaluation using pinned baseline and candidate: valid goal-matched plan, real end-to-end collaborative checkpoint execution, correct challenge to deliberately incorrect synthetic handoff and support for a correct handoff, and a candidate score of 5/5 (not worse than the baseline), with total measured GPU generation at most twice the baseline. Incomplete provider responses are not replayed or counted as real success.
+- Original baseline restored and independently verified. No production promotion from this limited screen.
+
+Live evidence is emitted by the Batch S workflow; no result is claimed until a completed run is inspected. Synthetic fixtures and transport injection do not represent production load or general model reliability.
+
+## First live screen and protocol revision
+
+The first live Batch S screen completed all seven real GPU requests but scored 1/5 for both models. The candidate challenged the incorrect handoff but failed the valid-plan and correct-support criteria. Protocol v2 shortens the plan catalogue, removes answer-shaped examples, distinguishes the review task from the original investigation, and explicitly defines support, revise and insufficient evidence. It records bounded synthetic output for failure diagnosis. The fixtures, five criteria, threshold and model pins remain unchanged; repeated results on these development fixtures are not independent holdout evidence.
+
+## Protocol v3
+
+V2 produced completed GPU responses but 1/5 and 0/5 respectively. The candidate used readable agent/tool names rather than opaque labels and emitted nonnumeric CRM fields in a numerical fact array. V3 uses exact, unique readable operation identifiers, explicitly accounts for the cost of repeated reads, distinguishes original question from the specific claim under review, and permits a compact qualitative response only when no numeric operands are available. Invalid supplied numerical fields still fail closed. Fixtures and acceptance thresholds remain unchanged.
+
+## Protocol v4
+
+Two v3 runs reproduced an over-budget baseline plan and then an opaque provider rejection; 7B was not evaluated. V4 offers bounded operation bundles built only from permissions and step budgets, preserving model selection of relevant operations and collaborators. Each agent can be selected at most once. Manual planning remains available for larger or atypical sequences. The live synthetic evaluation temporarily enables error reporting on the already private Space, restores the baseline in finally and uses the existing independent restoration job. No failed accepted event is replayed. Criteria, fixtures, pinned models and pass threshold are unchanged.
+
+## Protocol v5: provider diagnostic preservation
+
+V4 passed all 56 focused tests and all seven general CI workflows but an uncaught ProviderUnavailable subtype prevented the report from retaining attempted model evidence. V5 preserves partial results and allowlisted failure categories, and temporarily wraps the existing GPU callback with a private, sanitized failure envelope. No raw error text is exposed, no rejected generation counts as successful, and no accepted event is replayed. The original Space source is restored independently. The planning and review criteria are unchanged.
+
+## Provider limit confirmed by v5 diagnostic
+
+The v5 run at f242bf6 passed all 61 focused tests, submitted one GPU request and completed none. The typed provider failure was HFQuotaUnavailable with a 60-second process cooldown; this establishes a quota-or-rate-limit category, not the remaining account balance or reset time. Baseline restoration passed. Do not automatically replay the rejected request. The adapter now exposes a stable nonsecret reason attribute so future per-model evidence retains the quota classification. This reporting-only change intentionally does not trigger another GPU benchmark. See run 47079460584.
