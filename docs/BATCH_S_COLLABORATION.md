@@ -31,3 +31,7 @@ Two v3 runs reproduced an over-budget baseline plan and then an opaque provider 
 ## Protocol v5: provider diagnostic preservation
 
 V4 passed all 56 focused tests and all seven general CI workflows but an uncaught ProviderUnavailable subtype prevented the report from retaining attempted model evidence. V5 preserves partial results and allowlisted failure categories, and temporarily wraps the existing GPU callback with a private, sanitized failure envelope. No raw error text is exposed, no rejected generation counts as successful, and no accepted event is replayed. The original Space source is restored independently. The planning and review criteria are unchanged.
+
+## Provider limit confirmed by v5 diagnostic
+
+The v5 run at f242bf6 passed all 61 focused tests, submitted one GPU request and completed none. The typed provider failure was HFQuotaUnavailable with a 60-second process cooldown; this establishes a quota-or-rate-limit category, not the remaining account balance or reset time. Baseline restoration passed. Do not automatically replay the rejected request. The adapter now exposes a stable nonsecret reason attribute so future per-model evidence retains the quota classification. This reporting-only change intentionally does not trigger another GPU benchmark. See run 47079460584.

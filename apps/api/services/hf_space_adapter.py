@@ -16,7 +16,8 @@ MAX_OUTPUT=768
 MAX_BODY=262144
 
 class HFQuotaUnavailable(ProviderUnavailable):
-    pass
+    # A stable category for evidence reports; do not infer actual balance.
+    reason = "quota_or_rate_limit"
 
 
 class HFGenerationRejected(ProviderUnavailable):

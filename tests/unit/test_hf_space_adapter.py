@@ -128,3 +128,8 @@ def test_diagnostic_classification_is_allowlisted():
     assert event_error_reason("Illegal duration requested")=="gpu_duration_limit"
     assert event_error_reason("oneboard_diagnostic:cuda_runtime")=="cuda_runtime"
     assert event_error_reason("oneboard_diagnostic:private_data")=="opaque_event_error"
+
+
+def test_quota_exception_has_stable_nonsecret_category():
+    from apps.api.services.hf_space_adapter import HFQuotaUnavailable
+    assert HFQuotaUnavailable("HF quota unavailable").reason == "quota_or_rate_limit"
