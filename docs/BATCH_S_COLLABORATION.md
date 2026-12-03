@@ -23,3 +23,7 @@ The first live Batch S screen completed all seven real GPU requests but scored 1
 ## Protocol v3
 
 V2 produced completed GPU responses but 1/5 and 0/5 respectively. The candidate used readable agent/tool names rather than opaque labels and emitted nonnumeric CRM fields in a numerical fact array. V3 uses exact, unique readable operation identifiers, explicitly accounts for the cost of repeated reads, distinguishes original question from the specific claim under review, and permits a compact qualitative response only when no numeric operands are available. Invalid supplied numerical fields still fail closed. Fixtures and acceptance thresholds remain unchanged.
+
+## Protocol v4
+
+Two v3 runs reproduced an over-budget baseline plan and then an opaque provider rejection; 7B was not evaluated. V4 offers bounded operation bundles built only from permissions and step budgets, preserving model selection of relevant operations and collaborators. Each agent can be selected at most once. Manual planning remains available for larger or atypical sequences. The live synthetic evaluation temporarily enables error reporting on the already private Space, restores the baseline in finally and uses the existing independent restoration job. No failed accepted event is replayed. Criteria, fixtures, pinned models and pass threshold are unchanged.

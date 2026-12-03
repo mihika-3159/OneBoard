@@ -53,11 +53,15 @@ def labels(db,tenant,one,two):
     options,_=rt.planner_options(db,tenant,one,[two])
     return { (s["agent_id"],s["tool"]):label for label,s in options.items() }
 
+def bundle_ids(db,tenant,one,two):
+    bundles,_=rt.planner_bundles(db,tenant,one,[two])
+    return {tuple((s["agent_id"],s["tool"]) for s in seq):key for key,seq in bundles.items()}
+
 def test_planner_uses_real_inference_and_does_not_create_run(setup,monkeypatch):
     db,a,_,(one,two,foreign)=setup
-    available=labels(db,a,one,two)
-    seq=[available[(one,"read_crm")],available[(one,"analyze")],available[(two,"review")]]
-    calls=fake(monkeypatch,[response({"steps":seq})])
+    keys=bundle_ids(db,a,one,two)
+    seq=[keys[((one,"read_crm"),(one,"analyze"))],keys[((two,"review"),)]]
+    calls=fake(monkeypatch,[response({"blocks":seq})])
     result=asyncio.run(rt.propose_plan(db,a,one,"Review customer risk",[two]))
     assert result["requires_founder_confirmation"] and not result["external_effects_enabled"]
     assert [(s["agent_id"],s["tool"]) for s in result["steps"]]==[(one,"read_crm"),(one,"analyze"),(two,"review")]
@@ -69,20 +73,23 @@ def test_planner_uses_real_inference_and_does_not_create_run(setup,monkeypatch):
 @pytest.mark.parametrize("kind",["simulated","truncated","unknown","duplicate","extra","wrong_root","review_without_analysis","recursive","budget","ends_read"])
 def test_planner_rejects_unsafe_or_invalid_output(setup,monkeypatch,kind):
     db,a,_,(one,two,foreign)=setup
-    if kind=="budget":
-        db.get(CustomAgent,one).max_steps=1;db.commit()
-    keys=labels(db,a,one,two)
-    read,analyze,review,other_read,other_analyze=[keys[k] for k in [(one,"read_crm"),(one,"analyze"),(two,"review"),(two,"read_crm"),(two,"analyze")]]
-    seq=[read,analyze,review];res=response({"steps":seq})
+    keys=bundle_ids(db,a,one,two)
+    root=keys[((one,"read_crm"),(one,"analyze"))]
+    single=keys[((one,"analyze"),)]
+    review=keys[((two,"review"),)]
+    other=keys[((two,"analyze"),)]
+    res=response({"blocks":[root,review]})
     if kind=="simulated":res["simulated"]=True
     elif kind=="truncated":res["output_limit_reached"]=True
-    elif kind=="unknown":res=response({"steps":[read,"S999"]})
-    elif kind=="duplicate":res=response({"steps":[read,analyze,analyze]})
-    elif kind=="extra":res=response({"steps":seq,"execute":True})
-    elif kind=="wrong_root":res=response({"steps":[other_analyze]})
-    elif kind=="review_without_analysis":res=response({"steps":[read,review]})
-    elif kind=="recursive":res=response({"steps":[read,other_read,analyze]})
-    elif kind=="ends_read":res=response({"steps":[analyze,other_read]})
+    elif kind=="unknown":res=response({"blocks":[root,"Unknown/read"]})
+    elif kind=="duplicate":res=response({"blocks":[root,single]})
+    elif kind=="extra":res=response({"blocks":[root,review],"execute":True})
+    elif kind=="wrong_root":res=response({"blocks":[other]})
+    elif kind=="review_without_analysis":res=response({"blocks":[review]})
+    elif kind=="recursive":res=response({"blocks":[root,review,single]})
+    elif kind=="budget":
+        db.get(CustomAgent,one).max_steps=1;db.commit()
+    elif kind=="ends_read":res=response({"blocks":[root,"Reviewer/read_crm"]})
     calls=fake(monkeypatch,[res])
     with pytest.raises(ValueError):
         asyncio.run(rt.propose_plan(db,a,one,"Review records",[two]))
@@ -156,15 +163,24 @@ def test_review_requires_distinct_prior_analyst(setup):
 
 def test_planner_prompt_has_operation_catalogue_without_answer_example(setup,monkeypatch):
     db,a,_,(one,two,foreign)=setup
-    keys=labels(db,a,one,two)
-    seq=[keys[(one,"read_crm")],keys[(one,"analyze")],keys[(two,"review")]]
-    calls=fake(monkeypatch,[response({"steps":seq})])
+    keys=bundle_ids(db,a,one,two)
+    seq=[keys[((one,"read_crm"),(one,"analyze"))],keys[((two,"review"),)]]
+    calls=fake(monkeypatch,[response({"blocks":seq})])
     asyncio.run(rt.propose_plan(db,a,one,"Inspect records and ask reviewer to check them",[two]))
     prompt=calls[0]["messages"][0]["content"]
-    assert "Available operations:" in prompt and "every explicitly requested handoff" in prompt
-    assert '"steps":["S1","S2"]' not in prompt
+    assert "Available operation bundles" in prompt and "entire goal" in prompt
     assert all(label in prompt for label in seq)
 
+def test_bundle_catalogue_prevents_overbudget_review(setup):
+    db,a,_,(one,two,foreign)=setup
+    db.get(CustomAgent,two).max_steps=1;db.commit()
+    bundles,catalogue=rt.planner_bundles(db,a,one,[two])
+    assert "Reviewer/review" in bundles
+    assert "Reviewer/read_crm+review" not in bundles
+    assert all(len(seq)<=1 for key,seq in bundles.items() if catalogue[key]["agent_id"]==two)
+    assert "Reader/read_crm+analyze" in bundles
+    assert "Reader/analyze" in bundles
+    assert all(s["agent_id"]!=foreign for seq in bundles.values() for s in seq)
 
 def test_reviewer_prompt_distinguishes_support_from_missing_evidence(setup,monkeypatch):
     db,a,_,(one,two,foreign)=setup

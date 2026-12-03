@@ -25,6 +25,7 @@ from apps.api.services import agent_runtime as rt
 from apps.api.services.hf_space_adapter import HFSpaceAdapter
 from apps.api.services.inference_controls import fit_prompt
 from scripts.benchmark_hf_models import MODEL, BENCHMARK_MODEL, restore, upload, benchmark_source, check
+import httpx
 
 REPORT=Path("batch-s-evaluation.json")
 GOAL="Reader: read the CRM and analyze whether all customer records are active. Reviewer: independently review Reader's analysis against the CRM. No external actions."
@@ -154,6 +155,29 @@ async def evaluate_model(origin,token,model):
     report["possible"]=len(report["quality_marks"])
     return report
 
+def diagnostic_source(model):
+    source=benchmark_source(model)
+    if source.count(".launch()")!=1:
+        raise ValueError("Unexpected private Space launch configuration")
+    source=source.replace(".launch()",".launch(show_error=True)")
+    compile(source,"private-synthetic-diagnostic.py","exec")
+    return source
+
+def diagnostic_origin(api,token,model):
+    origin=upload(api,diagnostic_source(model))
+    # Confirm private-only error visibility before making synthetic requests.
+    for _ in range(25):
+        try:
+            with httpx.Client(timeout=5,follow_redirects=False,trust_env=False,
+                headers={"Authorization":"Bearer "+token}) as client:
+                reply=client.get(origin+"/config")
+                if reply.status_code==200 and reply.json().get("show_error") is True:
+                    return origin
+        except (httpx.HTTPError,ValueError):
+            pass
+        time.sleep(4)
+    raise RuntimeError("Diagnostic Space configuration not confirmed")
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--restore",action="store_true")
@@ -164,13 +188,12 @@ def main():
         restore(api,token)
         print("Original private ZeroGPU baseline restored")
         return 0
-    report={"protocol":"batch_s_collaboration_v3","synthetic_only":True,
+    report={"protocol":"batch_s_collaboration_v4","synthetic_only":True,
             "baseline_retained":False,"models":{},"accepted":False}
     try:
-        origin=restore(api,token)
+        restore(api,token)
         for model in (MODEL,BENCHMARK_MODEL):
-            if model==BENCHMARK_MODEL:
-                origin=upload(api,benchmark_source(model))
+            origin=diagnostic_origin(api,token,model)
             result=asyncio.run(evaluate_model(origin,token,model))
             report["models"][model]=result
             if not result["provider_complete"]:
