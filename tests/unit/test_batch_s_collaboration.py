@@ -152,3 +152,28 @@ def test_review_requires_distinct_prior_analyst(setup):
                 [step(one,"read_crm"),step(two,"review")]):
         with pytest.raises(ValueError):
             rt.plan_run(db,a,one,"Review records",seq,"invalid-review-plan")
+
+
+def test_planner_prompt_has_operation_catalogue_without_answer_example(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    keys=labels(db,a,one,two)
+    seq=[keys[(one,"read_crm")],keys[(one,"analyze")],keys[(two,"review")]]
+    calls=fake(monkeypatch,[response({"steps":seq})])
+    asyncio.run(rt.propose_plan(db,a,one,"Inspect records and ask reviewer to check them",[two]))
+    prompt=calls[0]["messages"][0]["content"]
+    assert "Available operations:" in prompt and "every explicitly requested handoff" in prompt
+    assert '"steps":["S1","S2"]' not in prompt
+    assert all(label in prompt for label in seq)
+
+
+def test_reviewer_prompt_distinguishes_support_from_missing_evidence(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    calls=fake(monkeypatch,[response(analysis("A customer is marked as at risk.")),
+                           response(analysis("The recorded status supports the conclusion.",verdict="support",references=["A1"]))])
+    run=rt.plan_run(db,a,one,"Review customer risk",[step(one,"read_crm"),step(one,"analyze"),step(two,"review")],"support-review")
+    done=asyncio.run(rt.run_remaining(db,a,run.id))
+    assert done.status=="completed" and done.tool_results[-1]["data"]["review_verdict"]=="support"
+    prompt=calls[-1]["messages"][0]["content"]
+    assert "Choose support when the conclusion is consistent" in prompt
+    assert "Earlier conclusions to assess" in prompt and "churn_risk" in prompt
+    assert '"verdict":"revise"' not in prompt

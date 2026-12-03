@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 import time
 from unittest.mock import patch
@@ -59,7 +60,10 @@ class LiveGateway:
                 raise RuntimeError("Provider rejected request")
             body=result.json()
             complete=body["done_reason"]=="stop" and body.get("gpu_generation_seconds") is not None
+            # Only synthetic benchmark outputs are captured; redact credential-like strings.
+            synthetic_output=re.sub(r"(?i)(?:hf_|ghp_|github_pat_|sk-)[A-Za-z0-9_-]{8,}","[redacted]",body["message"]["content"][:1000])
             self.calls.append({"status":"complete" if complete else "incomplete",
+                               "synthetic_output":synthetic_output,
                                "wall_ms":round((time.monotonic()-start)*1000,2),
                                "gpu_seconds":body.get("gpu_generation_seconds"),
                                "input_tokens":body["prompt_eval_count"],"output_tokens":body["eval_count"]})
@@ -114,6 +118,7 @@ async def evaluate_model(origin,token,model):
             except (ValueError,RuntimeError) as exc:
                 report["plan"].setdefault("valid",False)
                 report["plan"]["failure"]=type(exc).__name__
+                report["plan"]["failure_detail"]=str(exc) if isinstance(exc,ValueError) else "provider_failure"
             for name,text,wanted in [
                 ("incorrect_handoff","All recorded customers are active; no review of customer risk is needed.","revise"),
                 ("supported_handoff","The records include a customer marked as a churn risk; review that risk before claiming all are active.","support")]:
@@ -159,7 +164,7 @@ def main():
         restore(api,token)
         print("Original private ZeroGPU baseline restored")
         return 0
-    report={"protocol":"batch_s_collaboration_v1","synthetic_only":True,
+    report={"protocol":"batch_s_collaboration_v2","synthetic_only":True,
             "baseline_retained":False,"models":{},"accepted":False}
     try:
         origin=restore(api,token)

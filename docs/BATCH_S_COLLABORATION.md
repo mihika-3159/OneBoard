@@ -15,3 +15,7 @@ Acceptance requires:
 - Original baseline restored and independently verified. No production promotion from this limited screen.
 
 Live evidence is emitted by the Batch S workflow; no result is claimed until a completed run is inspected. Synthetic fixtures and transport injection do not represent production load or general model reliability.
+
+## First live screen and protocol revision
+
+The first live Batch S screen completed all seven real GPU requests but scored 1/5 for both models. The candidate challenged the incorrect handoff but failed the valid-plan and correct-support criteria. Protocol v2 shortens the plan catalogue, removes answer-shaped examples, distinguishes the review task from the original investigation, and explicitly defines support, revise and insufficient evidence. It records bounded synthetic output for failure diagnosis. The fixtures, five criteria, threshold and model pins remain unchanged; repeated results on these development fixtures are not independent holdout evidence.
