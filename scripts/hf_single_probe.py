@@ -33,8 +33,11 @@ def classify(exc):
     )
     reason = next((label for label, pattern in patterns if re.search(pattern, detail)), "unclassified")
     response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status in (401, 403):
+        reason = "authentication_or_permission_denied"
     result = {"exception_type": type(exc).__name__, "category": reason,
-              "http_status": getattr(response, "status_code", None)}
+              "http_status": status}
     if reason in ("quota_exhausted", "illegal_gpu_duration"):
         # Only extract explicit bounded GPU-second counts, not message text.
         for key, pattern in (("requested_seconds", r"([0-9]{1,6})\s*s(?:ec(?:onds?)?)?\s+requested"),
