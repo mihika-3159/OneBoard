@@ -166,8 +166,8 @@ def diagnostic_source(model):
     # The GPU decorator can reject before entering the worker. Catch that
     # outside the decorator and emit only a closed set of error categories.
     # Never expose raw provider errors, stack traces, prompts or credentials.
-    source=source.replace("def generate(raw):","def generate_gpu(raw):\\n    print('ONEBOARD_BATCH_S_GPU_ENTERED',flush=True)",1)
-    source=source.replace("    with torch.inference_mode():","    print('ONEBOARD_BATCH_S_GENERATION_STARTED',flush=True)\\n    with torch.inference_mode():",1)
+    source=source.replace("def generate(raw):","def generate_gpu(raw):\n    print('ONEBOARD_BATCH_S_GPU_ENTERED',flush=True)",1)
+    source=source.replace("    with torch.inference_mode():","    print('ONEBOARD_BATCH_S_GENERATION_STARTED',flush=True)\n    with torch.inference_mode():",1)
     wrapper = """
 def diagnostic_category(exc):
     import re

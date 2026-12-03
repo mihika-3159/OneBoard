@@ -114,7 +114,7 @@ async def test_diagnostic_failure_envelope_never_counts_as_generation(monkeypatc
     def handler(req):
         seen.append(req.method)
         if req.method=="POST":return httpx.Response(200,json={"event_id":"fixture-event"})
-        return httpx.Response(200,text="event: complete\\ndata: "+json.dumps([{"diagnostic_error":reason}])+"\\n\\n")
+        return httpx.Response(200,text="event: complete\ndata: "+json.dumps([{"diagnostic_error":reason}])+"\n\n")
     monkeypatch.setattr(adapter,"_client",lambda:httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     with pytest.raises(HFGenerationRejected) as exc:
         await adapter.send(None,adapter.origin,"/api/chat",{"model":MODEL,"messages":[],"options":{"num_predict":64}},None)
