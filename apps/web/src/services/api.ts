@@ -461,6 +461,7 @@ export const api = {
   exportSnapshot: async ():Promise<any> => request<any>('/data/export-snapshot'),
 
   // Custom Agents
+  proposeAgentPlan: async (agentId: string, payload: any): Promise<any> => request<any>(`/agents/${agentId}/propose-plan`, {method:'POST',body:JSON.stringify(payload)}),
   getAgentRuns: async (): Promise<any[]> => request<any[]>('/agents/runs'),
   startAgentRun: async (agentId: string, payload: any): Promise<any> =>
     request<any>(`/agents/${agentId}/runs`, {method:'POST',body:JSON.stringify(payload)}),

@@ -15,7 +15,7 @@ NUMBER = re.compile(r"(?<![\w.])[-+]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-
 
 def bounded(value):
     value = Decimal(str(value))
-    if not value.is_finite() or abs(value) > LIMIT:
+    if not value.is_finite() or abs(value) > LIMIT or (value and value.adjusted() < -100):
         raise ValueError("Nonfinite or excessive arithmetic value")
     return value
 

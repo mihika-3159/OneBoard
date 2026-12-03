@@ -155,6 +155,24 @@ class RuntimeStart(BaseModel):
     steps: list[RuntimeStep] = Field(min_length=1, max_length=12)
 
 
+class RuntimeProposal(BaseModel):
+    goal: str = Field(min_length=1,max_length=2000)
+    collaborator_ids: list[str] = Field(default_factory=list,max_length=3)
+
+
+@router.post("/{agent_id}/propose-plan")
+async def propose_agent_plan(agent_id: str, req: RuntimeProposal, current_user: User = Depends(require_founder_role),
+        db: Session = Depends(get_db), request: Request = None):
+    if settings.ONEBOARD_PRODUCTION_MODE:
+        consume_tenant_budget(db,current_user.business_id,"agent_run")
+    async def work():
+        try:
+            return await agent_runtime.propose_plan(db,current_user.business_id,agent_id,req.goal,req.collaborator_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=422,detail=str(exc)) from exc
+    return await stream_or_wait(request,work,provider_stream=False)
+
+
 @router.post("/{agent_id}/runs")
 def start_agent_run(agent_id: str, req: RuntimeStart, current_user: User = Depends(require_founder_role), db: Session = Depends(get_db)):
     if settings.ONEBOARD_PRODUCTION_MODE:
