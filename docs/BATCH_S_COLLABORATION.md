@@ -1,0 +1,17 @@
+# Batch S: bounded agent autonomy and independent review
+
+## Scope and acceptance
+
+Batch R established 5/10 versus 7/10 on six synthetic cases (1.5B versus 7B), with 13.648 s versus 9.378 s measured GPU generation. The larger model remains an evaluation candidate, not a production promotion.
+
+Batch S adds a founder-confirmed planner and an independent review checkpoint to the existing tenant-isolated durable runtime. Planning uses a model-selected list of available step labels, never a free-form executable command. Model output cannot change permissions, approve actions, or grant access. The founder sees and confirms the plan using the existing run endpoint. The existing lease, fencing, cancellation, idempotency, storage, deadline and step budgets are retained.
+
+The planner offers at most three selected collaborators, the first four granted active memory documents per agent (other granted documents remain available in manual plans), and at most twelve steps. An independent review requires a distinct earlier analyst. The reviewer's own active grants and the prior source's unchanged configuration must cover every data checkpoint used by the original analyst. Earlier conclusions are unverified quoted data, not instructions. Numeric claims are withheld; all arithmetic uses deterministic Decimal expressions. A review never constitutes independently verified truth or external authorization.
+
+Acceptance requires:
+- Focused collaboration and arithmetic tests, including invalid plans, forged references, revoked access, cross-tenant attempts and prohibited arithmetic.
+- Existing general CI and browser regressions.
+- Live private ZeroGPU evaluation using pinned baseline and candidate: valid goal-matched plan, real end-to-end collaborative checkpoint execution, correct challenge to deliberately incorrect synthetic handoff and support for a correct handoff, and a candidate score of 5/5 (not worse than the baseline), with total measured GPU generation at most twice the baseline. Incomplete provider responses are not replayed or counted as real success.
+- Original baseline restored and independently verified. No production promotion from this limited screen.
+
+Live evidence is emitted by the Batch S workflow; no result is claimed until a completed run is inspected. Synthetic fixtures and transport injection do not represent production load or general model reliability.

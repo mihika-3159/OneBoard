@@ -7,6 +7,8 @@ export function AgentRuntimePanel({agents,selectedAgent}:{agents:CustomAgent[];s
   const [steps,setSteps]=useState<Step[]>([]);
   const [collaborators,setCollaborators]=useState<string[]>([]);
   const [proposal,setProposal]=useState('');
+  const selection=useRef('');
+  selection.current=JSON.stringify([selectedAgent?.id,goal,collaborators]);
   const [runs,setRuns]=useState<any[]>([]);
   const [busy,setBusy]=useState(false);
   const active=useRef<AbortController|null>(null);
@@ -26,10 +28,10 @@ export function AgentRuntimePanel({agents,selectedAgent}:{agents:CustomAgent[];s
   async function act(operation:()=>Promise<any>){setBusy(true);setError('');try{await operation();await refresh()}catch(e){setError(e instanceof Error?e.message:'Run operation failed')}finally{setBusy(false)}}
   return <section className="glass-panel p-4 rounded-xl space-y-3 text-sm">
     <h2 className="font-semibold text-white">Durable read-only agent execution</h2><p role="status">{busy?'Operation in progress.':runs.length+' recorded runs loaded.'} Checkpoints refresh every five seconds.</p><button type="button" onClick={()=>void refresh()}>Refresh agent runs</button>
-    <p className="text-slate-400">Generate a proposed read-only plan or define steps yourself. Review before creating the run. Checkpoints survive reloads; reviewers cannot inherit permissions. No external actions or recursive delegation.</p>
+    <p className="text-slate-400">Generate a proposed read-only plan or define steps yourself. Review before creating the run. AI planning offers the first four granted memory documents per agent; use manual steps for other documents. Checkpoints survive reloads; reviewers cannot inherit permissions. No external actions or recursive delegation.</p>
     <label className="block">Run goal<input className="block w-full bg-slate-900 border rounded p-2" value={goal} maxLength={2000} onChange={e=>{setGoal(e.target.value);setKey(crypto.randomUUID());setProposal('')}}/></label>
     <fieldset className="space-y-1"><legend>Optional collaborators (up to three)</legend>{agents.filter(a=>a.status==='active'&&a.id!==selectedAgent?.id).map(a=><label key={a.id} className="flex items-center gap-2"><input type="checkbox" disabled={busy||(!collaborators.includes(a.id)&&collaborators.length>=3)} checked={collaborators.includes(a.id)} onChange={e=>{setCollaborators(old=>e.target.checked?[...old,a.id]:old.filter(id=>id!==a.id));setProposal('')}}/>{a.name}</label>)}</fieldset>
-    <button type="button" disabled={busy||!selectedAgent||!goal.trim()} onClick={()=>void act(async()=>{const result=await api.proposeAgentPlan(selectedAgent!.id,{goal,collaborator_ids:collaborators});setSteps(result.steps.map((s:Step)=>({...s,document_id:s.document_id||undefined})));setKey(crypto.randomUUID());setProposal('Model proposed plan: '+result.model+'. Review the steps before creating the run.');})}>Propose plan with AI</button>
+    <button type="button" disabled={busy||!selectedAgent||!goal.trim()} onClick={()=>void act(async()=>{const snapshot=selection.current;const result=await api.proposeAgentPlan(selectedAgent!.id,{goal,collaborator_ids:collaborators});if(selection.current!==snapshot)throw new Error('Planning scope changed; propose again.');setSteps(result.steps.map((s:Step)=>({...s,document_id:s.document_id||undefined})));setKey(crypto.randomUUID());setProposal('Model proposed plan: '+result.model+'. Review the steps before creating the run.');})}>Propose plan with AI</button>
     {proposal&&<p role="status" className="text-indigo-300">{proposal}</p>}
     {steps.map((step,i)=>{const agent=agents.find(a=>a.id===step.agent_id);const tools=[...['analyze','review'].filter(t=>!agent?.requires_approval_for?.includes(t)),...['read_crm','calculate_metrics','read_memory'].filter(t=>agent?.allowed_tools?.includes(t)&&!agent.requires_approval_for?.includes(t))];
       return <div key={i} className="flex flex-wrap gap-2 items-center">

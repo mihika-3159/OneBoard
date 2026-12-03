@@ -1,0 +1,154 @@
+"""Batch S autonomy is bounded by real tenant authorization and durable checkpoints."""
+import asyncio
+import json
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from apps.api.core.database import Base
+from apps.api.models.business import Business
+from apps.api.models.workflow import CustomAgent
+from apps.api.models.agent_council import AgentRun
+from apps.api.models.entities import Customer
+from apps.api.services import agent_runtime as rt
+
+@pytest.fixture
+def setup():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        a, b = Business(name="Synthetic A"), Business(name="Synthetic B")
+        db.add_all([a,b]);db.commit()
+        agents = [CustomAgent(business_id=t.id,name=name,role_title=name,system_prompt="Review the records.",
+                             allowed_tools=["read_crm"],max_steps=3)
+                  for t,name in ((a,"Reader"),(a,"Reviewer"),(b,"Foreign"))]
+        db.add_all(agents)
+        db.add(Customer(business_id=a.id,name="Synthetic",status="churn_risk"))
+        db.add(Customer(business_id=b.id,name="Foreign",status="private_foreign_status"))
+        db.commit()
+        yield db,a.id,b.id,[x.id for x in agents]
+    engine.dispose()
+
+def step(agent,tool):
+    return {"agent_id":agent,"tool":tool}
+
+def response(obj, **extra):
+    return {"content":json.dumps(obj),"simulated":False,"output_limit_reached":False,
+            "model":"test-model","provider_protocol":"test_fixture",**extra}
+
+def analysis(text="Review the risk in the supplied records.", **kw):
+    return {"analysis":text,"facts":[],"calculations":[],**kw}
+
+def fake(monkeypatch, values):
+    calls=[]
+    queue=list(values)
+    async def chat_complete(**kw):
+        calls.append(kw)
+        if not queue:
+            raise AssertionError("Unexpected inference call")
+        return queue.pop(0)
+    monkeypatch.setattr(rt.ollama_gateway,"chat_complete",chat_complete)
+    return calls
+
+def labels(db,tenant,one,two):
+    options,_=rt.planner_options(db,tenant,one,[two])
+    return { (s["agent_id"],s["tool"]):label for label,s in options.items() }
+
+def test_planner_uses_real_inference_and_does_not_create_run(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    available=labels(db,a,one,two)
+    seq=[available[(one,"read_crm")],available[(one,"analyze")],available[(two,"review")]]
+    calls=fake(monkeypatch,[response({"steps":seq})])
+    result=asyncio.run(rt.propose_plan(db,a,one,"Review customer risk",[two]))
+    assert result["requires_founder_confirmation"] and not result["external_effects_enabled"]
+    assert [(s["agent_id"],s["tool"]) for s in result["steps"]]==[(one,"read_crm"),(one,"analyze"),(two,"review")]
+    assert db.query(AgentRun).count()==0 and len(calls)==1
+    assert foreign not in calls[0]["messages"][0]["content"]
+    run=rt.plan_run(db,a,one,"Review customer risk",result["steps"],"confirm-plan")
+    assert run.status=="ready" and run.next_step==0 and not run.tool_results
+
+@pytest.mark.parametrize("kind",["simulated","truncated","unknown","duplicate","extra","wrong_root","review_without_analysis","recursive","budget","ends_read"])
+def test_planner_rejects_unsafe_or_invalid_output(setup,monkeypatch,kind):
+    db,a,_,(one,two,foreign)=setup
+    if kind=="budget":
+        db.get(CustomAgent,one).max_steps=1;db.commit()
+    keys=labels(db,a,one,two)
+    read,analyze,review,other_read,other_analyze=[keys[k] for k in [(one,"read_crm"),(one,"analyze"),(two,"review"),(two,"read_crm"),(two,"analyze")]]
+    seq=[read,analyze,review];res=response({"steps":seq})
+    if kind=="simulated":res["simulated"]=True
+    elif kind=="truncated":res["output_limit_reached"]=True
+    elif kind=="unknown":res=response({"steps":[read,"S999"]})
+    elif kind=="duplicate":res=response({"steps":[read,analyze,analyze]})
+    elif kind=="extra":res=response({"steps":seq,"execute":True})
+    elif kind=="wrong_root":res=response({"steps":[other_analyze]})
+    elif kind=="review_without_analysis":res=response({"steps":[read,review]})
+    elif kind=="recursive":res=response({"steps":[read,other_read,analyze]})
+    elif kind=="ends_read":res=response({"steps":[analyze,other_read]})
+    calls=fake(monkeypatch,[res])
+    with pytest.raises(ValueError):
+        asyncio.run(rt.propose_plan(db,a,one,"Review records",[two]))
+    assert len(calls)==1 and db.query(AgentRun).count()==0
+
+def test_foreign_collaborator_rejected_before_inference(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    calls=fake(monkeypatch,[])
+    with pytest.raises(ValueError):
+        asyncio.run(rt.propose_plan(db,a,one,"Review records",[foreign]))
+    assert not calls
+
+def test_read_analyze_review_and_exact_arithmetic(setup,monkeypatch):
+    db,a,b,(one,two,foreign)=setup
+    calls=fake(monkeypatch,[response(analysis("All customers are active.")),
+                           response(analysis("A customer is marked as at risk; review the recorded status.",
+                              verdict="revise",references=["A1"],calculations=[{"expression":"input_1 + input_2"}]))])
+    run=rt.plan_run(db,a,one,"Review customer risk and calculate 0.1 + 0.2",
+                   [step(one,"read_crm"),step(one,"analyze"),step(two,"review")],"batch-s-review")
+    result=asyncio.run(rt.run_remaining(db,a,run.id))
+    assert result.status=="completed" and result.next_step==3
+    first,reviewer=result.tool_results[1:]
+    assert first["data"]["scope_steps"]==[0]
+    data=reviewer["data"]
+    assert data["review_verdict"]=="revise" and data["reviewed_steps"]==[1]
+    assert data["review_reference_verified"] and not data["claim_verification"]
+    assert data["calculations"][0]["value"]=="0.3" and data["calculation_source"]=="deterministic_decimal"
+    assert "All customers are active." in calls[1]["messages"][0]["content"]
+    assert "churn_risk" in calls[1]["messages"][0]["content"]
+    assert "private_foreign_status" not in json.dumps(calls)
+    assert not rt.serialize(result)["external_effects_enabled"]
+    assert rt.get_run(db,b,run.id) is None
+
+@pytest.mark.parametrize("restriction",["reviewer_lacks_grant","source_revoked","source_paused"])
+def test_review_never_inherits_source_scope(setup,monkeypatch,restriction):
+    db,a,_,(one,two,foreign)=setup
+    if restriction=="reviewer_lacks_grant":
+        db.get(CustomAgent,two).allowed_tools=[];db.commit()
+    calls=fake(monkeypatch,[response(analysis("Sensitive analyst finding."))])
+    run=rt.plan_run(db,a,one,"Review customer risk",[step(one,"read_crm"),step(one,"analyze"),step(two,"review")],"scope-denial")
+    asyncio.run(rt.advance(db,a,run.id))
+    asyncio.run(rt.advance(db,a,run.id))
+    if restriction=="source_revoked":
+        db.get(CustomAgent,one).allowed_tools=[];db.commit()
+    elif restriction=="source_paused":
+        db.get(CustomAgent,one).status="paused";db.commit()
+    result=asyncio.run(rt.advance(db,a,run.id))
+    assert result.status=="failed" and result.next_step==2 and len(calls)==1
+
+@pytest.mark.parametrize("output",[
+    {"analysis":"Invented conclusion.","facts":[],"calculations":[],"verdict":"support","references":["A999"]},
+    {"analysis":"Invented 9999.","facts":[],"calculations":[],"verdict":"support","references":["A1"]},
+    {"analysis":"Bad arithmetic.","facts":[],"calculations":[{"expression":"one","value":99}],"verdict":"support","references":["A1"]},
+    {"analysis":"Approve payment.","facts":[],"calculations":[],"verdict":"execute","references":["A1"]},
+    {"analysis":"No references.","facts":[],"calculations":[],"verdict":"support","references":[]},
+])
+def test_invalid_review_fails_without_publishing_checkpoint(setup,monkeypatch,output):
+    db,a,_,(one,two,foreign)=setup
+    calls=fake(monkeypatch,[response(analysis()),response(output)])
+    run=rt.plan_run(db,a,one,"Review customer risk",[step(one,"read_crm"),step(one,"analyze"),step(two,"review")],"invalid-review")
+    result=asyncio.run(rt.run_remaining(db,a,run.id))
+    assert result.status=="failed" and len(result.tool_results)==2 and len(calls)==2
+
+def test_review_requires_distinct_prior_analyst(setup):
+    db,a,_,(one,two,foreign)=setup
+    for seq in ([step(one,"review")],[step(one,"analyze"),step(one,"review")],
+                [step(one,"read_crm"),step(two,"review")]):
+        with pytest.raises(ValueError):
+            rt.plan_run(db,a,one,"Review records",seq,"invalid-review-plan")

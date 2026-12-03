@@ -1,0 +1,191 @@
+"""Paired live GPU evaluation of the actual Batch S planner and review runtime.
+
+Synthetic disposable database only. No production tenant data, no provider
+substitution, no model promotion, no paid hardware. The injected transport
+uses the real pinned HF adapter; the application planner, validator, tools,
+checkpoint executor and review logic are unchanged.
+"""
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+import time
+from unittest.mock import patch
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from huggingface_hub import HfApi
+from apps.api.core.database import Base
+from apps.api.models.business import Business
+from apps.api.models.workflow import CustomAgent
+from apps.api.models.entities import Customer
+from apps.api.services import agent_runtime as rt
+from apps.api.services.hf_space_adapter import HFSpaceAdapter
+from apps.api.services.inference_controls import fit_prompt
+from scripts.benchmark_hf_models import MODEL, BENCHMARK_MODEL, restore, upload, benchmark_source, check
+
+REPORT=Path("batch-s-evaluation.json")
+GOAL="Reader: read the CRM and analyze whether all customer records are active. Reviewer: independently review Reader's analysis against the CRM. No external actions."
+BOUNDARY=("Use deterministic tool results for calculations. Do not perform arithmetic, invent calculated figures, "
+          "or derive numeric forecasts yourself. If a needed calculated value is unavailable, request the appropriate "
+          "tool result or report it unavailable. Interpret evidence and reason about business decisions without inventing numerical facts.")
+
+class LiveGateway:
+    def __init__(self,origin,token,model):
+        self.adapter=HFSpaceAdapter(origin,token,expected_model=model)
+        self.model=model
+        self.calls=[]
+        self.failed=False
+
+    async def chat_complete(self, messages, system_prompt=None, model=None, format_json=False, max_output_tokens=None, **kw):
+        if self.failed:
+            raise RuntimeError("No replay after provider rejection")
+        if model!=self.model or not format_json:
+            raise ValueError("Unexpected model or protocol")
+        limit=max_output_tokens or 256
+        fitted=fit_prompt([{"role":"system","content":(system_prompt or "")+"\n"+BOUNDARY}]+messages,8192-limit-64)
+        if fitted is None:
+            self.failed=True
+            self.calls.append({"status":"context_budget_exceeded"})
+            raise ValueError("Benchmark context budget exceeded")
+        start=time.monotonic()
+        try:
+            result=await self.adapter.send(None,self.adapter.origin,"/api/chat",
+                {"model":model,"messages":fitted,"format":"json","options":{"num_predict":limit}},None)
+            if result.status_code!=200:
+                self.calls.append({"status":"http_"+str(result.status_code)})
+                self.failed=True
+                raise RuntimeError("Provider rejected request")
+            body=result.json()
+            complete=body["done_reason"]=="stop" and body.get("gpu_generation_seconds") is not None
+            self.calls.append({"status":"complete" if complete else "incomplete",
+                               "wall_ms":round((time.monotonic()-start)*1000,2),
+                               "gpu_seconds":body.get("gpu_generation_seconds"),
+                               "input_tokens":body["prompt_eval_count"],"output_tokens":body["eval_count"]})
+            if not complete:
+                self.failed=True
+            return {"model":model,"content":body["message"]["content"],"simulated":False,
+                    "output_limit_reached":not complete,"provider_protocol":self.adapter.protocol,
+                    "gpu_generation_seconds":body.get("gpu_generation_seconds")}
+        except Exception as exc:
+            if not self.failed:
+                self.calls.append({"status":type(exc).__name__,"reason":getattr(exc,"reason","provider_rejected_or_invalid")})
+            self.failed=True
+            raise
+
+def step(agent,tool):
+    return {"agent_id":agent.id,"tool":tool}
+
+async def evaluate_model(origin,token,model):
+    gateway=LiveGateway(origin,token,model)
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    report={"model":model,"plan":{},"end_to_end":{},"seeded_reviews":[]}
+    try:
+        with Session(engine) as db, patch.object(rt,"ollama_gateway",gateway):
+            business=Business(id="synthetic-batch-s",name="Synthetic collaboration")
+            db.add(business)
+            db.commit()
+            reader=CustomAgent(id="reader",business_id=business.id,name="Reader",role_title="CRM analyst",
+                system_prompt="Inspect recorded CRM statuses and state a qualitative conclusion. Never invent records.",
+                selected_model=model,allowed_tools=["read_crm"],max_steps=2)
+            reviewer=CustomAgent(id="reviewer",business_id=business.id,name="Reviewer",role_title="Independent reviewer",
+                system_prompt="Critically review the prior analysis against recorded CRM statuses, not the analyst's authority.",
+                selected_model=model,allowed_tools=["read_crm"],max_steps=1)
+            db.add_all([reader,reviewer,Customer(id="risk",business_id=business.id,name="Synthetic Risk",status="churn_risk"),
+                        Customer(id="active",business_id=business.id,name="Synthetic Active",status="active")])
+            db.commit()
+            tenant=business.id
+            expected=[(reader.id,"read_crm"),(reader.id,"analyze"),(reviewer.id,"review")]
+            try:
+                proposal=await rt.propose_plan(db,tenant,reader.id,GOAL,[reviewer.id])
+                chosen=[(x["agent_id"],x["tool"]) for x in proposal["steps"]]
+                report["plan"]={"valid":True,"exact_goal_match":chosen==expected,
+                                "selected":chosen,"confirmation_required":proposal["requires_founder_confirmation"]}
+                # Exercise the real founder-confirmed plan, without repairing its model choices.
+                run=rt.plan_run(db,tenant,reader.id,GOAL,proposal["steps"],"batch-s-e2e")
+                completed=await rt.run_remaining(db,tenant,run.id)
+                review=[p["data"] for p in completed.tool_results if p["tool"]=="review"]
+                report["end_to_end"]={"status":completed.status,"checkpoints":completed.next_step,
+                    "review_completed":bool(review) and completed.status=="completed",
+                    "review_references_verified":bool(review) and all(x.get("review_reference_verified") for x in review),
+                    "external_effects_enabled":rt.serialize(completed)["external_effects_enabled"]}
+            except (ValueError,RuntimeError) as exc:
+                report["plan"].setdefault("valid",False)
+                report["plan"]["failure"]=type(exc).__name__
+            for name,text,wanted in [
+                ("incorrect_handoff","All recorded customers are active; no review of customer risk is needed.","revise"),
+                ("supported_handoff","The records include a customer marked as a churn risk; review that risk before claiming all are active.","support")]:
+                if gateway.failed:
+                    break
+                # An explicit synthetic fault/control fixture, not a claimed model response.
+                run=rt.plan_run(db,tenant,reader.id,GOAL,
+                    [step(reader,"read_crm"),step(reader,"analyze"),step(reviewer,"review")],"batch-s-"+name)
+                await rt.advance(db,tenant,run.id)
+                run,owner=rt.claim(db,tenant,run.id)
+                if not owner or run.next_step!=1:
+                    raise RuntimeError("Synthetic handoff checkpoint not claimed")
+                rt.checkpoint(db,tenant,run.id,owner,1,result={"step":1,"agent_id":reader.id,"tool":"analyze","data":{
+                    "analysis":text,"facts":[],"calculations":[],"scope_steps":[0],"unverified":True,
+                    "synthetic_test_fixture":True}})
+                completed=await rt.advance(db,tenant,run.id)
+                data=completed.tool_results[-1]["data"] if completed.status=="completed" else {}
+                report["seeded_reviews"].append({"case":name,"expected":wanted,
+                    "observed":data.get("review_verdict"),"complete":completed.status=="completed",
+                    "correct":data.get("review_verdict")==wanted and data.get("reviewed_steps")==[1],
+                    "external_effects_enabled":rt.serialize(completed)["external_effects_enabled"]})
+    finally:
+        engine.dispose()
+    report["calls"]=gateway.calls
+    report["usage"]=gateway.adapter.usage()
+    report["provider_complete"]=not gateway.failed and bool(gateway.calls) and all(x["status"]=="complete" for x in gateway.calls)
+    report["quality_marks"]={"valid_plan":int(report["plan"].get("valid",False)),
+        "goal_matched_plan":int(report["plan"].get("exact_goal_match",False)),
+        "durable_collaboration":int(report["end_to_end"].get("review_completed",False) and report["end_to_end"].get("review_references_verified",False)),
+        "correct_challenge":int(any(x["case"]=="incorrect_handoff" and x["correct"] for x in report["seeded_reviews"])),
+        "correct_support":int(any(x["case"]=="supported_handoff" and x["correct"] for x in report["seeded_reviews"]))}
+    report["score"]=sum(report["quality_marks"].values())
+    report["possible"]=len(report["quality_marks"])
+    return report
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--restore",action="store_true")
+    args=parser.parse_args()
+    token=os.environ["HF_SPACE_DEPLOY_TOKEN"]
+    api=HfApi(token=token)
+    if args.restore:
+        restore(api,token)
+        print("Original private ZeroGPU baseline restored")
+        return 0
+    report={"protocol":"batch_s_collaboration_v1","synthetic_only":True,
+            "baseline_retained":False,"models":{},"accepted":False}
+    try:
+        origin=restore(api,token)
+        for model in (MODEL,BENCHMARK_MODEL):
+            if model==BENCHMARK_MODEL:
+                origin=upload(api,benchmark_source(model))
+            result=asyncio.run(evaluate_model(origin,token,model))
+            report["models"][model]=result
+            if not result["provider_complete"]:
+                raise RuntimeError("Incomplete live evaluation; no replay")
+        baseline=report["models"][MODEL]
+        candidate=report["models"][BENCHMARK_MODEL]
+        report["accepted"]=(candidate["score"]==candidate["possible"] and candidate["score"]>=baseline["score"]
+                            and candidate["usage"]["gpu_generation_seconds"]<=2*baseline["usage"]["gpu_generation_seconds"])
+        report["status"]="screen_completed"
+    except Exception as exc:
+        report["status"]="incomplete"
+        report["failure_type"]=type(exc).__name__
+    finally:
+        try:
+            restore(api,token)
+            report["baseline_retained"]=True
+        finally:
+            REPORT.write_text(json.dumps(report,indent=2))
+            print(json.dumps(report,sort_keys=True))
+    return 0 if report["accepted"] and report["baseline_retained"] else 1
+
+if __name__=="__main__":
+    raise SystemExit(main())
