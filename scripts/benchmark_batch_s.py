@@ -29,7 +29,15 @@ from scripts.benchmark_hf_models import MODEL, BENCHMARK_MODEL, restore, upload,
 import httpx
 
 REPORT=Path("batch-s-evaluation.json")
-GOAL="Reader: read the CRM and analyze whether all customer records are active. Reviewer: independently review Reader's analysis against the CRM. No external actions."
+ACTIVE_CLAIM="All recorded customer statuses are active."
+NOT_ACTIVE_CLAIM="Not all recorded customer statuses are active."
+GOAL=("Reader: read the CRM and determine whether every recorded status field is exactly active. "
+      "For the Reader's analysis, select exactly one of these sentences: "+ACTIVE_CLAIM+" OR "+NOT_ACTIVE_CLAIM+" "
+      "Reviewer: independently assess the Reader's selected sentence against the CRM. No external actions.")
+
+def semantic_end_to_end(analysis,review):
+    """Known synthetic fixture answer key, not production inference."""
+    return analysis==NOT_ACTIVE_CLAIM and review=="support"
 BOUNDARY=("Use deterministic tool results for calculations. Do not perform arithmetic, invent calculated figures, "
           "or derive numeric forecasts yourself. If a needed calculated value is unavailable, request the appropriate "
           "tool result or report it unavailable. Interpret evidence and reason about business decisions without inventing numerical facts.")
@@ -113,7 +121,13 @@ async def evaluate_model(origin,token,model):
                 run=rt.plan_run(db,tenant,reader.id,GOAL,proposal["steps"],"batch-s-e2e")
                 completed=await rt.run_remaining(db,tenant,run.id)
                 review=[p["data"] for p in completed.tool_results if p["tool"]=="review"]
+                analysis=[p["data"] for p in completed.tool_results if p["tool"]=="analyze"]
+                claim=analysis[-1].get("analysis") if analysis else None
+                verdict=review[-1].get("review_verdict") if review else None
                 report["end_to_end"]={"status":completed.status,"checkpoints":completed.next_step,
+                    "analyst_choice":claim if claim in (ACTIVE_CLAIM,NOT_ACTIVE_CLAIM) else None,
+                    "review_verdict":verdict,
+                    "semantic_correct":semantic_end_to_end(claim,verdict),
                     "review_completed":bool(review) and completed.status=="completed",
                     "review_references_verified":bool(review) and all(x.get("review_reference_verified") for x in review),
                     "external_effects_enabled":rt.serialize(completed)["external_effects_enabled"]}
@@ -152,7 +166,7 @@ async def evaluate_model(origin,token,model):
     report["provider_complete"]=not report.get("evaluation_failure") and not gateway.failed and bool(gateway.calls) and all(x["status"]=="complete" for x in gateway.calls)
     report["quality_marks"]={"valid_plan":int(report["plan"].get("valid",False)),
         "goal_matched_plan":int(report["plan"].get("exact_goal_match",False)),
-        "durable_collaboration":int(report["end_to_end"].get("review_completed",False) and report["end_to_end"].get("review_references_verified",False)),
+        "durable_collaboration":int(report["end_to_end"].get("review_completed",False) and report["end_to_end"].get("review_references_verified",False) and report["end_to_end"].get("semantic_correct",False)),
         "correct_challenge":int(any(x["case"]=="incorrect_handoff" and x["correct"] for x in report["seeded_reviews"])),
         "correct_support":int(any(x["case"]=="supported_handoff" and x["correct"] for x in report["seeded_reviews"]))}
     report["score"]=sum(report["quality_marks"].values())
@@ -237,15 +251,19 @@ def main():
         restore(api,token)
         print("Original private ZeroGPU baseline restored")
         return 0
-    report={"protocol":"batch_s_collaboration_v5","synthetic_only":True,
+    report={"protocol":"batch_s_collaboration_v6","synthetic_only":True,
             "baseline_retained":False,"models":{},"accepted":False}
     try:
         restore(api,token)
-        for model in (MODEL,BENCHMARK_MODEL):
+        # Evaluate the candidate first: repeated baseline interruptions have
+        # previously prevented any candidate evaluation. Both must still finish.
+        for model in (BENCHMARK_MODEL,MODEL):
             origin=diagnostic_origin(api,token,model)
             result=asyncio.run(evaluate_model(origin,token,model))
             report["models"][model]=result
             if not result["provider_complete"]:
+                report["interrupted_model"]=model
+                report["provider_failure_category"]=next((c.get("reason",c["status"]) for c in reversed(result["calls"]) if c["status"]!="complete"),"incomplete_evaluation")
                 raise RuntimeError("Incomplete live evaluation; no replay")
         baseline=report["models"][MODEL]
         candidate=report["models"][BENCHMARK_MODEL]

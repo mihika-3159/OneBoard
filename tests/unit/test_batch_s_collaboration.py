@@ -215,3 +215,16 @@ def test_readable_identifiers_are_unique_and_exact(setup):
     db.get(CustomAgent,two).name="Reader";db.commit()
     options,_=rt.planner_options(db,a,one,[two])
     assert "AgentSlot1/read_crm" in options and "AgentSlot2/review" in options
+
+
+def test_crm_prompt_preserves_separate_exact_status_values(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    db.add(Customer(id="active-fixture",business_id=a,name="Synthetic Active",status="active"));db.commit()
+    calls=fake(monkeypatch,[response({"analysis":"The statuses differ."})])
+    run=rt.plan_run(db,a,one,"Inspect recorded statuses",[step(one,"read_crm"),step(one,"analyze")],"separate-records")
+    done=asyncio.run(rt.run_remaining(db,a,run.id))
+    assert done.status=="completed"
+    lines=calls[0]["messages"][0]["content"].splitlines()
+    rows=[json.loads(line)["customer"] for line in lines if line.startswith('{"checkpoint":')]
+    assert sorted(row["status"] for row in rows)==["active","churn_risk"]
+    assert all("private_foreign_status" not in line for line in lines)

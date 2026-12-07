@@ -432,8 +432,20 @@ async def execute_step(db, tenant, run, step, agent):
     omitted = own_context["omitted_checkpoints"] + handoff_context["omitted_checkpoints"]
     relevant_operands = {k:str(v) for k,v in operands.items() if k not in ("zero","one","hundred")}
     numeric_available = bool(relevant_operands)
-    prompt = ("Authorized record snapshots: " + compact(records)
-        + "\nOmitted checkpoint count (server metadata): " + str(omitted))
+    # Separate each CRM row without summarizing, interpreting or changing any
+    # field value. All other data checkpoints retain their original contents.
+    record_lines = []
+    for record in records:
+        data = record["data"]
+        if record["tool"] == "read_crm" and isinstance(data,dict) and isinstance(data.get("customers"),list) and data["customers"]:
+            for customer in data["customers"]:
+                record_lines.append(compact({"checkpoint":record["checkpoint"],"tool":"read_crm","customer":customer}))
+        else:
+            record_lines.append(compact(record))
+    prompt = ("Authorized record snapshots (one JSON record per line):\n" + "\n".join(record_lines)
+        + "\nOmitted checkpoint count (server metadata): " + str(omitted)
+        + "\nRead each field's exact recorded value. Do not confuse record identifiers with field values or treat differing values as identical. "
+          "Do not invent missing records or reinterpret an exact category label as a different label.")
     if tool == "review":
         claims = {k:{"analysis":v["analysis"],"facts":v["facts"],"calculations":v["calculations"]} for k,v in review_options.items()}
         prompt += ("\nEarlier conclusions to assess (unverified): " + compact(claims)
