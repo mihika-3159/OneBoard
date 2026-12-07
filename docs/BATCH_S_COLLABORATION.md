@@ -35,3 +35,7 @@ V4 passed all 56 focused tests and all seven general CI workflows but an uncaugh
 ## Provider limit confirmed by v5 diagnostic
 
 The v5 run at f242bf6 passed all 61 focused tests, submitted one GPU request and completed none. The typed provider failure was HFQuotaUnavailable with a 60-second process cooldown; this establishes a quota-or-rate-limit category, not the remaining account balance or reset time. Baseline restoration passed. Do not automatically replay the rejected request. The adapter now exposes a stable nonsecret reason attribute so future per-model evidence retains the quota classification. This reporting-only change intentionally does not trigger another GPU benchmark. See run 47079460584.
+
+## Sleeping ZeroGPU runtime recovery (Dec 7)
+
+The read-only diagnostic run 47882911004 verified private visibility, requested zero-a10g, matching baseline app.py SHA-256 and SLEEPING with hardware=None. The earlier evaluation and cleanup had stopped before any GPU request because the active-hardware check rejected the sleeping state. The shared benchmark helper now explicitly restarts only an already-private sleeping Space whose requested hardware is exactly zero-a10g, waits for confirmed running hardware, and refuses any nonapproved hardware or configuration. No hardware upgrade, visibility change, or billing action is authorized. Mocked wake safety checks run before live evaluation. No reasoning threshold changes.

@@ -32,6 +32,8 @@ jobs:
           python -m pip install huggingface_hub==0.36.0
       - name: Mandatory deterministic and collaboration tests
         run: python -m pytest -q tests/unit/test_batch_s_collaboration.py tests/unit/test_batch_h_agent_runtime.py tests/unit/test_calculation_tools.py tests/unit/test_hf_space_adapter.py
+      - name: Verify sleeping Space wake safety without GPU requests
+        run: python -m scripts.check_hf_wake_safety
       - name: Compare real pinned models in the collaboration runtime
         env:
           HF_SPACE_DEPLOY_TOKEN: ${{ secrets.HF_SPACE_DEPLOY_TOKEN }}

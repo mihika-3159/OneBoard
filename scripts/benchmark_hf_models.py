@@ -21,26 +21,61 @@ SPACE="Mihika-Singh/oneboard-inference"
 SOURCE=Path("deploy/hf-space/app.py")
 REPORT=Path("hf-model-comparison.json")
 
-def check(api):
+def enum_value(value):
+    return str(getattr(value,"value",value) or "")
+
+def is_zero(value):
+    # Explicit hardware identifier observed on the approved private Space.
+    return enum_value(value).lower()=="zero-a10g"
+
+def configuration(api):
     info=api.space_info(SPACE)
     rt=api.get_space_runtime(SPACE)
-    zero=lambda v:str(getattr(v,"value",v) or "").lower().startswith("zero")
-    if not info.private or not zero(rt.hardware) or (rt.requested_hardware and not zero(rt.requested_hardware)):
+    if not info.private or (rt.requested_hardware and not is_zero(rt.requested_hardware)):
         raise RuntimeError("Private free ZeroGPU hardware not confirmed")
-    if not isinstance(info.host,str) or not re.fullmatch(r"https://[a-z0-9-]+\.hf\.space",info.host):
+    if not isinstance(info.host,str) or not re.fullmatch(r"https://[a-z0-9-]+\\.hf\\.space",info.host):
         raise RuntimeError("Unexpected Space origin")
+    return info,rt
+
+def check(api):
+    info,rt=configuration(api)
+    if not is_zero(rt.hardware):
+        raise RuntimeError("Private free ZeroGPU hardware not confirmed")
     return info
 
 def wait_running(api):
     time.sleep(15)
     for _ in range(120):
-        rt=api.get_space_runtime(SPACE)
-        stage=str(getattr(rt.stage,"value",rt.stage)).upper()
+        info,rt=configuration(api)
+        stage=enum_value(rt.stage).upper()
         if stage=="RUNNING":
-            return check(api).host
-        if "ERROR" in stage:raise RuntimeError("Space build failed")
+            if not is_zero(rt.hardware):
+                raise RuntimeError("Running Space is not on approved ZeroGPU hardware")
+            return info.host
+        if rt.hardware is not None and not is_zero(rt.hardware):
+            raise RuntimeError("Unexpected active hardware during startup")
+        if not is_zero(rt.requested_hardware):
+            raise RuntimeError("Approved requested hardware not confirmed during startup")
+        if "ERROR" in stage or stage in ("PAUSED","SLEEPING","STOPPED"):
+            raise RuntimeError("Space failed to enter running state")
         time.sleep(10)
     raise RuntimeError("Space build readiness timeout")
+
+def ensure_awake(api):
+    info,rt=configuration(api)
+    stage=enum_value(rt.stage).upper()
+    if stage=="RUNNING" and is_zero(rt.hardware):
+        return info
+    if stage=="SLEEPING" and rt.hardware is None and is_zero(rt.requested_hardware):
+        # Wake the existing private free Space, not change hardware or billing.
+        api.restart_space(repo_id=SPACE)
+        wait_running(api)
+        return check(api)
+    if stage in ("BUILDING","RUNNING_BUILDING","STARTING","RESTARTING") and is_zero(rt.requested_hardware) and (rt.hardware is None or is_zero(rt.hardware)):
+        wait_running(api)
+        return check(api)
+    raise RuntimeError("Private free ZeroGPU hardware not confirmed")
+
 
 def upload(api,text):
     info=check(api)
@@ -51,7 +86,7 @@ def upload(api,text):
     return wait_running(api)
 
 def restore(api,token):
-    info=check(api)
+    info=ensure_awake(api)
     path=hf_hub_download(repo_id=SPACE,repo_type="space",filename="app.py",revision=info.sha,token=token)
     baseline=SOURCE.read_text()
     if Path(path).read_text()!=baseline:
