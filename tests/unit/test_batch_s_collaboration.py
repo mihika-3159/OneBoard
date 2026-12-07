@@ -228,3 +228,16 @@ def test_crm_prompt_preserves_separate_exact_status_values(setup,monkeypatch):
     rows=[json.loads(line)["customer"] for line in lines if line.startswith('{"checkpoint":')]
     assert sorted(row["status"] for row in rows)==["active","churn_risk"]
     assert all("private_foreign_status" not in line for line in lines)
+
+
+def test_review_prompt_does_not_repeat_competing_claims_from_founder_goal(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    goal="Inspect statuses. Select either ALL_ACTIVE_ALTERNATIVE or MIXED_STATUS_ALTERNATIVE."
+    calls=fake(monkeypatch,[response(analysis("Not all statuses are active.")),response(analysis("The claim agrees with the recorded status.",verdict="support",references=["A1"]))])
+    run=rt.plan_run(db,a,one,goal,[step(one,"read_crm"),step(one,"analyze"),step(two,"review")],"review-claim-isolation")
+    done=asyncio.run(rt.run_remaining(db,a,run.id))
+    assert done.status=="completed"
+    prompt=calls[-1]["messages"][0]["content"]
+    assert "ALL_ACTIVE_ALTERNATIVE" not in prompt and "MIXED_STATUS_ALTERNATIVE" not in prompt
+    assert "Not all statuses are active." in prompt and "churn_risk" in prompt
+    assert "does not require revision merely because it could be more detailed" in prompt
