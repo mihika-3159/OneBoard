@@ -15,6 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
@@ -28,7 +31,9 @@ jobs:
           python - <<'PY'
           import collections, json, os, re
           from datetime import datetime, timezone
-          from huggingface_hub import HfApi
+          from huggingface_hub import HfApi, hf_hub_download
+          from pathlib import Path
+          import hashlib
           import httpx
 
           space = "Mihika-Singh/oneboard-inference"
@@ -51,6 +56,16 @@ jobs:
                   "hardware": enumval(runtime.hardware),
                   "requested_hardware": enumval(runtime.requested_hardware),
                   "private": bool(info.private), "source_revision": info.sha}
+              zero = lambda v: str(getattr(v, 'value', v) or '').lower().startswith('zero')
+              report['safety_checks'] = {'private': bool(info.private), 'current_zerogpu': zero(runtime.hardware),
+                  'requested_zerogpu_or_unset': not runtime.requested_hardware or zero(runtime.requested_hardware)}
+              try:
+                  remote = Path(hf_hub_download(repo_id=space, repo_type='space', filename='app.py', revision=info.sha, token=token)).read_bytes()
+                  local = Path('deploy/hf-space/app.py').read_bytes()
+                  report['baseline_source'] = {'matches': remote == local,
+                      'remote_sha256': hashlib.sha256(remote).hexdigest(), 'expected_sha256': hashlib.sha256(local).hexdigest()}
+              except Exception as exc:
+                  report['baseline_source_error'] = failure(exc)
               origin = info.host
               if isinstance(origin, str) and re.fullmatch(r"https://[a-z0-9-]+\.hf\.space", origin):
                   with httpx.Client(timeout=12, follow_redirects=False, trust_env=False,
