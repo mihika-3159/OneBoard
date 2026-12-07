@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/hf-batch-s-collaboration.yml'
       - 'scripts/benchmark_batch_s.py'
+      - 'scripts/benchmark_hf_models.py'
+      - 'scripts/check_hf_wake_safety.py'
 permissions:
   contents: read
 concurrency:

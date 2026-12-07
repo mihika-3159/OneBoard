@@ -33,7 +33,7 @@ def configuration(api):
     rt=api.get_space_runtime(SPACE)
     if not info.private or (rt.requested_hardware and not is_zero(rt.requested_hardware)):
         raise RuntimeError("Private free ZeroGPU hardware not confirmed")
-    if not isinstance(info.host,str) or not re.fullmatch(r"https://[a-z0-9-]+\\.hf\\.space",info.host):
+    if not isinstance(info.host,str) or not re.fullmatch(r"https://[a-z0-9-]+[.]hf[.]space",info.host):
         raise RuntimeError("Unexpected Space origin")
     return info,rt
 

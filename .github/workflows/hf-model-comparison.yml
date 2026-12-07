@@ -4,9 +4,7 @@ on:
   push:
     branches: [fix/p0-auth-tenant-isolation]
     paths:
-      - 'scripts/benchmark_hf_models.py'
       - 'scripts/hf_quality_cases.py'
-      - '.github/workflows/hf-model-comparison.yml'
 permissions:
   contents: read
 concurrency:

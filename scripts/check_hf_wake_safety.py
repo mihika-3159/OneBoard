@@ -3,9 +3,9 @@ from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 from scripts import benchmark_hf_models as b
 
-def fixture(stage="SLEEPING",hardware=None,requested="zero-a10g",private=True):
+def fixture(stage="SLEEPING",hardware=None,requested="zero-a10g",private=True,host="https://fixture.hf.space"):
     api=Mock()
-    api.space_info.return_value=NS(private=private,host="https://fixture.hf.space")
+    api.space_info.return_value=NS(private=private,host=host)
     api.get_space_runtime.return_value=NS(stage=stage,hardware=hardware,requested_hardware=requested)
     return api
 
@@ -28,6 +28,15 @@ def main():
             raise AssertionError("Unsafe wake accepted")
         api.restart_space.assert_not_called()
         api.request_space_hardware.assert_not_called()
+    for host in ("https://fixture.hf.space.evil.test","http://fixture.hf.space","https://user@fixture.hf.space","https://fixture.hf.space/path","https://fixtureXhfYspace",None):
+        api=fixture(host=host)
+        try:
+            b.ensure_awake(api)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Invalid origin accepted")
+        api.restart_space.assert_not_called()
     api=fixture(stage="RUNNING",hardware="zero-a10g")
     b.ensure_awake(api)
     api.restart_space.assert_not_called()

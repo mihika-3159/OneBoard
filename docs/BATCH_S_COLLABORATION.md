@@ -39,3 +39,7 @@ The v5 run at f242bf6 passed all 61 focused tests, submitted one GPU request and
 ## Sleeping ZeroGPU runtime recovery (Dec 7)
 
 The read-only diagnostic run 47882911004 verified private visibility, requested zero-a10g, matching baseline app.py SHA-256 and SLEEPING with hardware=None. The earlier evaluation and cleanup had stopped before any GPU request because the active-hardware check rejected the sleeping state. The shared benchmark helper now explicitly restarts only an already-private sleeping Space whose requested hardware is exactly zero-a10g, waits for confirmed running hardware, and refuses any nonapproved hardware or configuration. No hardware upgrade, visibility change, or billing action is authorized. Mocked wake safety checks run before live evaluation. No reasoning threshold changes.
+
+## Origin guard correction
+
+The first wake implementation passed 62 focused unit tests but failed its separate mocked wake check: an over-escaped regular expression rejected valid hf.space origins before any GPU requests. The guard now uses literal-dot character classes, with explicit rejection tests for foreign domains, non-HTTPS URLs, userinfo and paths. Batch R's push trigger now covers quality-case changes only (manual dispatch remains available), so a shared wake-helper correction does not consume a second live comparison's quota. Batch S tracks the shared helper and wake test changes. No acceptance or hardware safety requirement is relaxed.
