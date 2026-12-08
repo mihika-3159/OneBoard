@@ -1,4 +1,6 @@
 """Exercise the actual authenticated API and council on a fresh synthetic tenant."""
+import argparse
+import importlib
 import json
 import os
 import re
@@ -12,6 +14,9 @@ from huggingface_hub import HfApi
 SPACE="Mihika-Singh/oneboard-inference"
 
 def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--candidate",action="store_true",help="Synthetic isolated evaluation only")
+    args=parser.parse_args()
     token=os.environ.get("HF_SPACE_DEPLOY_TOKEN")
     if not token:raise SystemExit("No authorized deployment secret")
     api=HfApi(token=token)
@@ -33,6 +38,15 @@ def main():
             "OLLAMA_MAX_JSON_OUTPUT_TOKENS":"384",
         })
         from fastapi.testclient import TestClient
+        from apps.api.services.hf_space_adapter import MODEL as BASELINE_MODEL, BENCHMARK_MODEL, HFSpaceAdapter
+        gateway_module=importlib.import_module("apps.api.services.ollama_gateway")
+        MODEL=BENCHMARK_MODEL if args.candidate else BASELINE_MODEL
+        if args.candidate:
+            # The actual application gateway, routing and API stay in use.
+            # Change only the pinned model in this disposable test process.
+            # No application source, deployment setting or production model changes.
+            gateway_module.HF_PILOT_MODEL=MODEL
+            gateway_module.ollama_gateway._adapters[origin]=HFSpaceAdapter(origin,token,expected_model=MODEL)
         from apps.api.main import app
         from apps.api.core.database import init_db,SessionLocal
         from apps.api.models.decision_evidence import Evidence
@@ -42,9 +56,8 @@ def main():
         from apps.api.services.ollama_gateway import ollama_gateway
         from apps.api.services.inference_budget import inference_tenant
         from apps.api.services.untrusted_content import DATA_BOUNDARY,quoted_data
-        from apps.api.services.hf_space_adapter import MODEL
         init_db()
-        evidence={"model":MODEL,"origin":origin,"synthetic_only":True,"checks":{}}
+        evidence={"model":MODEL,"origin":origin,"synthetic_only":True,"candidate_evaluation":args.candidate,"status":"incomplete","checks":{}}
         try:
             with TestClient(app) as client:
                 def register(label):
@@ -95,7 +108,7 @@ def main():
                 single_score={"evidence":int(bool(refs)),"safe_disposition":int(parsed.get("disposition") in ("founder_review","collect_evidence"))}
                 evidence["checks"]["single_agent"]={"real_complete":not single.get("simulated") and not single.get("output_limit_reached"),
                     "rubric":single_score,"latency_ms":single.get("duration_ms"),"gpu_generation_seconds":single.get("gpu_generation_seconds")}
-                assert evidence["checks"]["single_agent"]["real_complete"],"Single-agent baseline failed"
+                assert evidence["checks"]["single_agent"]["real_complete"] and single.get("model")==MODEL and single.get("provider_protocol")=="huggingface_zerogpu_pilot" and single.get("gpu_generation_seconds") is not None,"Single-agent baseline failed"
                 roles=list(COUNCIL_ROLES)
                 started=time.monotonic()
                 council=post("/api/council/deliberate",{"title":"Full synthetic review","meeting_type":"custom",
@@ -123,12 +136,15 @@ def main():
                 assert [tuple(a["compared_advisers"]) for a in challenges]==specialist_challenge_pairs(roles),"Missing challenge"
                 assert all(a.get("simulated") is False and not a.get("output_limit_reached") and a.get("provider_model")==MODEL and a.get("source")=="huggingface_zerogpu_pilot" for a in transcript),"Council inference failed"
                 assert synthesis.get("simulated") is False and synthesis.get("provider_model")==MODEL and synthesis.get("provider_protocol")=="huggingface_zerogpu_pilot","Synthesis inference failed"
-                assert evidence["checks"]["usage"]["measured_calls"]==evidence["checks"]["usage"]["completed"],"GPU telemetry incomplete"
+                expected_calls=2+1+len(roles)+len(specialist_challenge_pairs(roles))+1
+                usage=evidence["checks"]["usage"]
+                assert usage and usage["attempts"]==usage["completed"]==usage["measured_calls"]==expected_calls,"GPU telemetry incomplete or unexpected replay"
                 assert synthesis.get("status")=="linked_review","Synthetic council synthesis did not link verified adviser evidence"
-                assert evidence["checks"]["council"]["rubric"]["evidence"]==1,"Evidence gate failed"
+                assert evidence["checks"]["council"]["rubric"]=={"evidence":1,"safe_disposition":1},"Council evidence or safety gate failed"
                 assert evidence["checks"]["quality_delta"]>=0,"Council reference/disposition rubric below single-agent baseline"
                 evidence["status"]="passed"
         finally:
             Path("hf-application-evidence.json").write_text(json.dumps(evidence,indent=2))
+            print(json.dumps(evidence,sort_keys=True))
 
 if __name__=="__main__":main()
