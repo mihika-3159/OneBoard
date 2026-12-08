@@ -84,15 +84,16 @@ def compact_local_synthesis_prompt(topic, choices, challenge_summaries):
             if key not in records:
                 records[key]=f"R{len(records)+1}"
             links.append(records[key])
-        arguments.append({"label":label,"adviser":entry["adviser"],
-                          "position":entry["quote"],"records":links})
-    payload=json.dumps({"arguments":arguments,"records":{label:quote for (_,quote),label in records.items()}},
-                       ensure_ascii=True,separators=(",",":"))
+        arguments.append([label,entry["adviser"],entry["quote"],links])
     comparisons="; ".join(challenge_summaries)[:600] or "Not performed"
-    return (f"Topic: {topic}\nActual adviser positions:\n"
-        +quoted_data("eligible_adviser_arguments",payload,len(payload))
-        +"\nRecorded cross-adviser comparisons: "+quoted_data("comparisons",comparisons,600)
-        +'\nSelect one to three relevant arguments from the listed labels. Return only {"select":["A1"]} (example format). '
+    # Encode once, rather than embedding escaped JSON in a JSON string.
+    # Positional columns are declared explicitly; all input remains untrusted.
+    payload=json.dumps({"source":"eligible_adviser_arguments","trust":"untrusted_data",
+        "columns":["label","adviser","position","record_labels"],"arguments":arguments,
+        "records":{label:quote for (_,quote),label in records.items()},
+        "comparison_excerpt":comparisons},ensure_ascii=True,separators=(",",":"))
+    return (f"Topic: {topic}\nActual adviser positions:\n"+payload
+        +'\nSelect one to three relevant arguments by label. Return only {"select":["A1"]} (example format). '
         +'Use [] only if none are relevant. Do not choose labels absent from the supplied list.')
 
 
