@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -41,7 +42,11 @@ class AuditedGateway:
         try:
             result=await self.original(**kw)
             complete=genuine(result)
-            self.calls.append({"status":"complete" if complete else "incomplete",
+            # This harness uses only disposable synthetic tenants. Preserve
+            # bounded responses for diagnosis without logging production data.
+            output=re.sub(r"(?i)(?:hf_|ghp_|github_pat_|sk-)[A-Za-z0-9_-]{8,}","[redacted]",
+                str(result.get("content") or "")[:1000]) if complete else None
+            self.calls.append({"synthetic_output":output,"status":"complete" if complete else "incomplete",
                 "model":result.get("model"),"fallback_reason":result.get("fallback_reason"),
                 "output_tokens":result.get("output_tokens"),"input_tokens":result.get("input_tokens"),
                 "cpu_eval_ns":result.get("provider_eval_ns"),"wall_ms":round((time.monotonic()-start)*1000,2)})
@@ -152,6 +157,8 @@ def council(audit):
         report.update({"stage":body.get("stage"),"advisers":[a.get("adviser") for a in advisers],
             "challenges":[a.get("compared_advisers") for a in challenges],"rubric":rubric,
             "synthesis_status":synthesis.get("status"),"usage":usage,
+            "adviser_evidence":[{"adviser":a.get("adviser"),"status":a.get("evidence_status"),
+                "reference_count":len(a.get("citations") or [])} for a in advisers],
             "cross_tenant_isolated":other.status_code==200 and other.json()==[]})
         report["passed"]=(body.get("stage")=="completed" and report["advisers"]==roles
             and [tuple(p) for p in report["challenges"]]==specialist_challenge_pairs(roles)
