@@ -1,6 +1,7 @@
 """Frozen novel synthetic collaboration cases; no production changes or model tuning."""
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
@@ -17,7 +18,7 @@ from apps.api.models.entities import Customer
 from apps.api.models.workflow import CustomAgent
 from apps.api.services import agent_runtime as rt
 from scripts.benchmark_batch_s import LiveGateway, diagnostic_origin, step
-from scripts.benchmark_hf_models import BENCHMARK_MODEL, restore
+from scripts.benchmark_hf_models import BENCHMARK_MODEL, BENCHMARK_REVISION, restore
 
 REPORT=Path("batch-s-holdout-evidence.json")
 # Frozen prior to first generation. These do not repeat the mixed active/churn-risk
@@ -137,17 +138,24 @@ async def exercise(origin,token,*,gateway=None,model=BENCHMARK_MODEL,fresh=False
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--stage",choices=("holdout","council"),required=True)
+    parser.add_argument("--stage",choices=("holdout","fresh_holdout","council"),required=True)
     args=parser.parse_args()
     token=os.environ["HF_SPACE_DEPLOY_TOKEN"]
     api=HfApi(token=token)
-    report={"protocol":"batch_s_final_validation_v2","stage":args.stage,
-            "passed":False,"baseline_retained":False,"council_passed":False}
+    provenance_paths=("scripts/verify_batch_s_holdout.py","scripts/verify_hf_application.py",
+        "scripts/benchmark_batch_s.py","apps/api/services/agent_runtime.py",
+        "apps/api/services/council_engine.py","apps/api/services/council_evidence.py",
+        "apps/api/services/ollama_gateway.py","apps/api/services/hf_space_adapter.py","deploy/hf-space/app.py")
+    report={"protocol":"batch_s_final_validation_v3","stage":args.stage,
+            "passed":False,"baseline_retained":False,"council_passed":False,
+            "source_revision":os.environ.get("GITHUB_SHA"),"model":BENCHMARK_MODEL,
+            "model_revision":BENCHMARK_REVISION,
+            "source_hashes":{name:hashlib.sha256(Path(name).read_bytes()).hexdigest() for name in provenance_paths}}
     try:
         restore(api,token)
         origin=diagnostic_origin(api,token,BENCHMARK_MODEL)
-        if args.stage=="holdout":
-            report.update(asyncio.run(exercise(origin,token)))
+        if args.stage in ("holdout","fresh_holdout"):
+            report.update(asyncio.run(exercise(origin,token,fresh=args.stage=="fresh_holdout")))
         else:
             result=subprocess.run([sys.executable,"-m","scripts.verify_hf_application","--candidate"],
                 check=False,timeout=900)

@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: 'Validation stage (holdout or council)'
+        description: 'Validation stage (original regression, fresh holdout or council)'
         type: choice
-        options: [holdout, council]
+        options: [holdout, fresh_holdout, council]
         default: holdout
   push:
     branches: [fix/p0-auth-tenant-isolation]
