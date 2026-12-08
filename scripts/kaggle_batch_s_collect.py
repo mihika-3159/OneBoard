@@ -34,6 +34,9 @@ def cli(*args,timeout=120):
         combined=(p.stdout+p.stderr).lower()
         category=("quota_or_rate_limit" if any(x in combined for x in ("quota","429","rate limit"))
                   else "authentication_or_permission" if any(x in combined for x in ("401","403","unauthorized","permission"))
+                  else "missing_cli_dependency" if "modulenotfounderror" in combined or "importerror" in combined
+                  else "unsupported_cli_arguments" if "unrecognized arguments" in combined or "invalid choice" in combined
+                  else "network_unavailable" if any(x in combined for x in ("connectionerror","connection refused","timed out","network is unreachable"))
                   else "kaggle_cli_failed")
         raise RuntimeError(category)
     return p.stdout

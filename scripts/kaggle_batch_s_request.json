@@ -1,5 +1,5 @@
 {
-  "purpose": "First authorized Kaggle GPU connection and exact-weight Batch S validation",
-  "request": "initial-2026-12-08",
+  "purpose": "Retry only after prior read-only probe failed before GPU submission",
+  "request": "cli-dependency-correction-2026-12-08",
   "max_submissions": 1
 }
