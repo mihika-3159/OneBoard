@@ -21,6 +21,8 @@ jobs:
       OLLAMA_HOST: 127.0.0.1:11459
       OLLAMA_BASE_URL: http://127.0.0.1:11459
       OLLAMA_NUM_PARALLEL: '1'
+      OLLAMA_NO_CLOUD: '1'
+      ONEBOARD_EXPECTED_REGISTRY_DIGEST: '845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e'
       OLLAMA_MAX_LOADED_MODELS: '1'
       AUTH_SECRET_KEY: synthetic-ci-only-local-validation-key
       ONEBOARD_PRODUCTION_MODE: 'false'
@@ -40,7 +42,7 @@ jobs:
       - name: Run focused regression tests
         run: |
           python -m py_compile scripts/verify_local_batch_s.py scripts/verify_batch_s_holdout.py
-          python -m pytest -q tests/unit/test_batch_s_collaboration.py tests/unit/test_batch_h_agent_runtime.py tests/unit/test_calculation_tools.py tests/unit/test_hf_space_adapter.py
+          python -m pytest -q tests/unit/test_batch_s_collaboration.py tests/unit/test_batch_h_agent_runtime.py tests/unit/test_calculation_tools.py tests/unit/test_hf_space_adapter.py tests/unit/test_local_batch_s_identity.py
       - name: Install verified existing Ollama CI version
         run: |
           curl -fL --retry 3 https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-linux-amd64.tar.zst -o /tmp/ollama.tar.zst
@@ -64,6 +66,7 @@ jobs:
           curl -fsS --retry 3 -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' https://registry.ollama.ai/v2/library/qwen2.5/manifests/7b -o "$upstream"
           manifest="$OLLAMA_MODELS/manifests/registry.ollama.ai/library/qwen2.5/7b"
           digest=$(sha256sum "$upstream" | cut -d' ' -f1)
+          test "$digest" = "$ONEBOARD_EXPECTED_REGISTRY_DIGEST"
           size=$(wc -c < "$upstream")
           jq -e --slurpfile remote "$upstream" --arg digest "sha256:$digest" --argjson size "$size" '
             .config == $remote[0].config and
@@ -77,6 +80,7 @@ jobs:
           python scripts/verify_model_artifacts.py "$manifest" "$OLLAMA_MODELS/blobs" "sha256:$local_digest"
           python scripts/verify_model_artifacts.py "$upstream" "$OLLAMA_MODELS/blobs" "sha256:$digest"
           echo "ONEBOARD_LOCAL_MODEL_DIGEST=$local_digest" >> "$GITHUB_ENV"
+          echo "ONEBOARD_LOCAL_REGISTRY_DIGEST=$digest" >> "$GITHUB_ENV"
           echo "Verified registry digest: $digest; local digest: $local_digest"
       - name: Run real model validation
         run: python -m scripts.verify_local_batch_s --stage "${{ matrix.stage }}"

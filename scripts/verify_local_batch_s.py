@@ -57,18 +57,36 @@ class AuditedGateway:
         return {"attempts":len(self.calls),"completed":len(complete),"measured_calls":len(complete),
             "cpu_evaluation_seconds":sum(c["cpu_eval_ns"] for c in complete)/1e9}
 
-def verify_identity(pin):
+def select_verified_pin(models,registry_digest,local_digest):
+    """Accept only an exact, unique API identity backed by verified artifacts."""
+    from apps.api.services.model_identity import matches_pin,valid_digest
+    if not valid_digest(registry_digest) or not valid_digest(local_digest):
+        raise RuntimeError("Invalid verified manifest digest")
+    if not isinstance(models,list):
+        raise RuntimeError("Invalid local model inventory")
+    matches=[row for row in models if isinstance(row,dict) and row.get("name")==MODEL]
+    if len(matches)!=1:
+        raise RuntimeError("Local model identity missing or ambiguous")
+    observed=matches[0].get("digest")
+    if not any(matches_pin(models,MODEL,pin) for pin in (registry_digest,local_digest)):
+        # Digests are public model identifiers, not credentials.
+        print(json.dumps({"expected_registry_digest":registry_digest,
+            "expected_local_digest":local_digest,
+            "observed_digest":observed if valid_digest(observed) else "invalid"}))
+        raise RuntimeError("Local model digest mismatch")
+    return observed.removeprefix("sha256:")
+
+def verify_identity(registry_digest,local_digest):
     import httpx
-    from apps.api.services.model_identity import matches_pin
     with httpx.Client(timeout=10,trust_env=False,follow_redirects=False) as client:
         tags=client.get(ORIGIN+"/api/tags")
         tags.raise_for_status()
         models=tags.json().get("models")
-        if not matches_pin(models,MODEL,pin):
-            raise RuntimeError("Local model digest mismatch")
+        pin=select_verified_pin(models,registry_digest,local_digest)
         selected=next(row for row in models if row["name"]==MODEL)
         details=selected.get("details",{})
-        return {"model":MODEL,"digest":pin,"quantization":details.get("quantization_level"),
+        return {"model":MODEL,"digest":pin,"registry_digest":registry_digest,
+            "local_manifest_digest":local_digest,"quantization":details.get("quantization_level"),
             "parameter_size":details.get("parameter_size"),"provider":"local_ollama_cpu",
             "equivalent_to_pinned_hf_checkpoint":False}
 
@@ -149,18 +167,20 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--stage",choices=("holdout","council"),required=True)
     args=parser.parse_args()
-    pin=os.environ["ONEBOARD_LOCAL_MODEL_DIGEST"]
+    registry_digest=os.environ["ONEBOARD_LOCAL_REGISTRY_DIGEST"]
+    local_digest=os.environ["ONEBOARD_LOCAL_MODEL_DIGEST"]
     report={"stage":args.stage,"passed":False,"synthetic_only":True,"gpu_gate_satisfied":False}
     with tempfile.TemporaryDirectory(prefix="oneboard-local-validation-") as root:
         os.environ.update({"DATABASE_URL":"sqlite:///"+str(Path(root)/"test.sqlite3"),
             "AUTH_SECRET_KEY":"synthetic-ci-only-"+uuid4().hex,"ONEBOARD_PRODUCTION_MODE":"false",
             "ONEBOARD_DEMO_MODE":"false","HF_SPACE_PILOT":"false","OLLAMA_BASE_URL":ORIGIN,
-            "INFERENCE_QUEUE_URL":"","OLLAMA_MODEL_DIGESTS":json.dumps({MODEL:pin}),
+            "INFERENCE_QUEUE_URL":"",
             "MODEL_PROFILES":json.dumps({"balanced":{"chat_model":MODEL,"reasoning_model":MODEL,
                 "embedding_model":MODEL,"context_size":"4096","description":"Disposable validation"}}),
             "OLLAMA_CONTEXT_WINDOW":"4096","OLLAMA_MAX_OUTPUT_TOKENS":"128","OLLAMA_MAX_JSON_OUTPUT_TOKENS":"256"})
         try:
-            report["identity"]=verify_identity(pin)
+            report["identity"]=verify_identity(registry_digest,local_digest)
+            os.environ["OLLAMA_MODEL_DIGESTS"]=json.dumps({MODEL:report["identity"]["digest"]})
             from apps.api.services.ollama_gateway import ollama_gateway
             audit=AuditedGateway(ollama_gateway.chat_complete)
             if args.stage=="holdout":
