@@ -35,7 +35,7 @@ def run_validation(origin,token,*,candidate=False,adapter_factory=None,execution
         os.environ.update({
             "DATABASE_URL":os.environ["DATABASE_URL"] if adapter_factory is not None else "sqlite:///"+str(Path(root)/"pilot.sqlite3"),
             "ONEBOARD_PRODUCTION_MODE":"false","ONEBOARD_DEMO_MODE":"false",
-            "AUTH_SECRET_KEY":"synthetic-ci-only-auth-secret-"+uuid4().hex,
+            "AUTH_SECRET_KEY":os.environ["AUTH_SECRET_KEY"] if adapter_factory is not None else "synthetic-ci-only-auth-secret-"+uuid4().hex,
             "HF_SPACE_PILOT":"true","HF_SPACE_ORIGIN":origin,"HF_SPACE_TOKEN":token,
             "OLLAMA_BASE_URL":"http://127.0.0.1:19999","INFERENCE_QUEUE_URL":"",
             "OLLAMA_CONTEXT_WINDOW":"8192","OLLAMA_MAX_OUTPUT_TOKENS":"128",
@@ -73,9 +73,33 @@ def run_validation(origin,token,*,candidate=False,adapter_factory=None,execution
                     return {"Authorization":"Bearer "+response.json()["token"]},response.json()["business"]["id"]
                 headers,tenant=register("Studio A")
                 other_headers,other=register("Studio B")
+                # Both registrations set cookies on the shared client. The
+                # benchmark intentionally uses separate bearer credentials, not
+                # the last registered workspace's session cookie.
+                client.cookies.clear()
+                def status_detail(response):
+                    try:
+                        detail=response.json().get("detail")
+                    except (ValueError,AttributeError):
+                        return "non-JSON response"
+                    # Only closed, known authentication error messages are safe
+                    # to include in synthetic evidence; never dump headers/tokens.
+                    allowed={"Invalid or expired authentication credentials.",
+                        "Unknown or mismatched session.","Session has been revoked. Please log in again.",
+                        "Session has expired. Please log in again.",
+                        "User account associated with this session no longer exists or is inactive.",
+                        "Session tenant mismatch.","Workspace access has been revoked.",
+                        "Authentication required. Please provide a valid session cookie, Bearer token, or X-API-Key."}
+                    return detail if isinstance(detail,str) and detail in allowed else "unclassified response"
+                evidence["checks"]["auth_preflight"]=[]
+                for auth in (headers,other_headers):
+                    me=client.get("/api/auth/me",headers=auth)
+                    evidence["checks"]["auth_preflight"].append({"status":me.status_code,
+                        "detail":status_detail(me) if me.status_code!=200 else None})
+                    assert me.status_code==200,"Synthetic bearer preflight failed: "+status_detail(me)
                 def post(path,body=None,auth=headers):
                     response=client.post(path,headers=auth,json=body)
-                    assert response.status_code==200, f"API status {response.status_code} for {path}"
+                    assert response.status_code==200, f"API status {response.status_code} for {path}: {status_detail(response)}"
                     return response.json()
                 # Recorded synthetic facts; foreign record must never enter A's inventory.
                 with SessionLocal() as db:
