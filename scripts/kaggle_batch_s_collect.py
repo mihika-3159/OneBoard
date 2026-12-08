@@ -53,7 +53,13 @@ def main():
     kernel_dir=Path("kaggle-submission")
     kernel=build(revision,run_id,owner,kernel_dir)
     # Never retry a submit after rejection/ambiguous response.
-    cli("kernels","push","-p",str(kernel_dir),"--accelerator","NvidiaTeslaT4","--timeout","3600")
+    # Read-only authenticated probe before using GPU quota; no account listing logged.
+    cli("kernels","list","--mine","--page-size","1")
+    print("Kaggle authenticated read probe completed.",flush=True)
+    response=cli("kernels","push","-p",str(kernel_dir),"--accelerator","NvidiaTeslaT4","--timeout","3600")
+    # CLI versions may print a push rejection while returning zero.
+    if any(x in response.lower() for x in ("push error","quota","session count","permission denied")):
+        raise SystemExit("Kaggle rejected submission; no retry")
     print("Private GPU notebook submitted once.",flush=True)
     deadline=time.monotonic()+5400
     while time.monotonic()<deadline:
