@@ -155,3 +155,35 @@ def test_approval_has_no_fabricated_forecasts_and_cannot_replay_or_cross_tenant(
         council_engine.approve_meeting_decision(db, a.id, meeting.id)
     assert db.query(Decision).filter(Decision.business_id == a.id).count() == 1
     assert db.query(Task).filter(Task.business_id == a.id).count() == 1
+
+
+def test_full_local_council_compacts_oversized_synthesis_without_losing_evidence(db,monkeypatch):
+    from apps.api.services.council_engine import COUNCIL_ROLES
+    from apps.api.services.inference_controls import fit_prompt
+    from apps.api.core.config import settings
+    a=business(db)
+    record="Recorded onboarding wait remains unusually long; review capacity before committing to expansion."
+    db.add(Evidence(business_id=a.id,title="Recorded wait",source_connector="fixture",snippet=record))
+    db.commit()
+    monkeypatch.setattr(settings,"HF_SPACE_PILOT",False)
+    monkeypatch.setattr(settings,"OLLAMA_CONTEXT_WINDOW",4096)
+    monkeypatch.setattr(settings,"OLLAMA_MAX_JSON_OUTPUT_TOKENS",256)
+    captured=[]
+    async def live_response(**kwargs):
+        prompt=kwargs["messages"][0]["content"]
+        if "Actual adviser positions:" in prompt:
+            captured.append(prompt)
+            return {"simulated":False,"content":json.dumps({"select":["A1","A9"]})}
+        if " position:" in prompt:
+            return {"simulated":False,"content":"Review the recorded capacity before expansion."}
+        position="Review the recorded capacity and investigate the onboarding delay before expanding. " * 3
+        return {"simulated":False,"content":json.dumps({"position":position,"evidence":["E1"],"forecast":None})}
+    with patch("apps.api.services.council_engine.ollama_gateway.chat_complete",side_effect=live_response):
+        meeting=deliberate(db,a.id,"Review onboarding capacity",list(COUNCIL_ROLES))
+    assert meeting.stage=="completed"
+    assert meeting.structured_synthesis["status"]=="linked_review"
+    assert len(meeting.structured_synthesis["arguments"])==2
+    assert captured and "eligible_adviser_arguments" in captured[0]
+    assert all(name in captured[0] for name in COUNCIL_ROLES)
+    assert captured[0].count(record)==1
+    assert fit_prompt([{"role":"user","content":captured[0]}],4096-256-64-512) is not None

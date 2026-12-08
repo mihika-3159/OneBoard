@@ -462,7 +462,10 @@ async def execute_step(db, tenant, run, step, agent):
     else:
         prompt += ("\nFounder goal (quoted): " + compact(run.goal[:1500])
             + "\nInterpret the authorized records for the founder's goal. Distinguish known facts from missing evidence. "
-              "Do not perform a later agent's review."
+              "Check the relevant field in each visible record before deciding. Distinguish all, any, and none; "
+              "a claim about every record requires every relevant visible value to satisfy it. "
+              "If given alternative conclusions, assess each against the same recorded values before choosing. "
+              "Do not extend conclusions about visible records to unobserved records. Do not perform a later agent's review."
             + '\nReturn one JSON object with key "analysis"'
             + (' and keys "facts", "calculations"' if numeric_available else '')
             + '. "analysis" is one short qualitative sentence without numeric literals.')

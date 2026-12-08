@@ -1,4 +1,5 @@
 from apps.api.services.inference_budget import inference_tenant
+from apps.api.services.inference_controls import fit_prompt
 from apps.api.core.config import settings
 from apps.api.services.untrusted_content import DATA_BOUNDARY, quoted_data
 from typing import List, Dict, Any, Optional
@@ -66,6 +67,33 @@ def specialist_challenge_pairs(selected_advisers: List[str]) -> List[tuple[str, 
     """Compare every selected specialist; nine known roles bound the chain."""
     specialists = [name for name in selected_advisers if name != "Chief of Staff"]
     return list(zip(specialists, specialists[1:]))
+
+def compact_local_synthesis_prompt(topic, choices, challenge_summaries):
+    """Represent each eligible argument once and each cited record once.
+
+    No semantic selection by software. Labels and exact quoted records stay
+    intact; if the complete compact prompt still does not fit, the gateway
+    rejects it rather than silently truncating data.
+    """
+    records={}
+    arguments=[]
+    for label,entry in choices.items():
+        links=[]
+        for citation in entry["citations"]:
+            key=(citation["id"],citation["quote"])
+            if key not in records:
+                records[key]=f"R{len(records)+1}"
+            links.append(records[key])
+        arguments.append({"label":label,"adviser":entry["adviser"],
+                          "position":entry["quote"],"records":links})
+    payload=json.dumps({"arguments":arguments,"records":{label:quote for (_,quote),label in records.items()}},
+                       ensure_ascii=True,separators=(",",":"))
+    comparisons="; ".join(challenge_summaries)[:600] or "Not performed"
+    return (f"Topic: {topic}\nActual adviser positions:\n"
+        +quoted_data("eligible_adviser_arguments",payload,len(payload))
+        +"\nRecorded cross-adviser comparisons: "+quoted_data("comparisons",comparisons,600)
+        +'\nSelect one to three relevant arguments from the listed labels. Return only {"select":["A1"]} (example format). '
+        +'Use [] only if none are relevant. Do not choose labels absent from the supplied list.')
 
 
 class CouncilEngine:
@@ -341,6 +369,17 @@ class CouncilEngine:
                 "Select only existing argument IDs with linked evidence labels from the supplied argument inventory. "
                 "If none qualify, return both arrays empty. No invented claims, numeric targets or consensus."
             )
+        if not pilot:
+            # The legacy prompt repeats the full transcript and the evidence
+            # inventory. On a full council this can exceed the existing
+            # conservative UTF-8 byte budget even with short records.
+            # Reserve the gateway's fixed arithmetic/data-boundary overhead.
+            output_budget=max(64,min(4096,settings.OLLAMA_MAX_JSON_OUTPUT_TOKENS))
+            if fit_prompt([
+                {"role":"system","content":"Synthesize the visible transcript, labelling assumptions. "+DATA_BOUNDARY},
+                {"role":"user","content":synthesis_prompt}
+            ],settings.OLLAMA_CONTEXT_WINDOW-output_budget-64-512) is None:
+                synthesis_prompt=compact_local_synthesis_prompt(topic,choices,challenge_summaries)
         checkpoint("synthesis")
         with inference_tenant(business_id):
             synthesis = await ollama_gateway.chat_complete(

@@ -241,3 +241,16 @@ def test_review_prompt_does_not_repeat_competing_claims_from_founder_goal(setup,
     assert "ALL_ACTIVE_ALTERNATIVE" not in prompt and "MIXED_STATUS_ALTERNATIVE" not in prompt
     assert "Not all statuses are active." in prompt and "churn_risk" in prompt
     assert "does not require revision merely because it could be more detailed" in prompt
+
+
+def test_analyst_prompt_checks_quantifiers_against_each_visible_record(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    calls=fake(monkeypatch,[response({"analysis":"Review the recorded statuses."})])
+    run=rt.plan_run(db,a,one,"Determine whether any customer is at risk",
+        [step(one,"read_crm"),step(one,"analyze")],"quantifier-regression")
+    done=asyncio.run(rt.run_remaining(db,a,run.id))
+    assert done.status=="completed"
+    prompt=calls[0]["messages"][0]["content"]
+    assert "Check the relevant field in each visible record" in prompt
+    assert "Distinguish all, any, and none" in prompt
+    assert "Do not extend conclusions about visible records to unobserved records" in prompt

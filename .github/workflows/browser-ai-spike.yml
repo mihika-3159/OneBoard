@@ -63,7 +63,7 @@ jobs:
           node-version: '22'
       - name: Install browser model runtime and harness
         working-directory: experiments/browser-ai
-        run: npm install --no-audit --no-fund --no-save vite playwright
+        run: npm install --no-audit --no-fund --no-save vite@8.3.8 playwright
       - name: Install Chromium
         working-directory: experiments/browser-ai
         run: npx playwright install --with-deps chromium
