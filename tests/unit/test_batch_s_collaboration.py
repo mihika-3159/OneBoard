@@ -267,3 +267,18 @@ def test_analyst_distinguishes_recorded_counterexample_from_missing_data(setup,m
     assert prompt.index("Founder goal (quoted)") < prompt.index("Authorized record snapshots")
     assert "locate a recorded counterexample first" in prompt
     assert "Distinguish a lack of records from a recorded counterexample" in prompt
+
+
+def test_reviewer_uses_exact_relevant_fields_and_keeps_labels_and_numbers_out_of_prose(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    calls=fake(monkeypatch,[response({"analysis":"The recorded status indicates risk."}),
+        response({"analysis":"The status supports the conclusion.","verdict":"support","references":["A1"]})])
+    run=rt.plan_run(db,a,one,"Inspect recorded status",[step(one,"read_crm"),step(one,"analyze"),step(two,"review")],"review-field-scope")
+    done=asyncio.run(rt.run_remaining(db,a,run.id))
+    assert done.status=="completed"
+    analyst,reviewer=[x["messages"][0]["content"] for x in calls]
+    assert "copy the chosen sentence verbatim, including its punctuation" in analyst
+    assert "compare only the named field and its exact recorded values" in reviewer
+    assert "Use revise only if a relevant recorded value actually contradicts the claim" in reviewer
+    assert "Put reference labels only in references" in reviewer
+    assert "omit unrelated amounts, counts, identifiers and reference labels from analysis" in reviewer

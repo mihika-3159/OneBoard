@@ -116,7 +116,14 @@ class GPUWorker:
             "provider":"external_notebook_cuda","quantized":False,"native_bf16_all":all(g["native_bf16"] for g in gpus)}
     def generate(self,raw):
         with self.lock:
-            return self.ns["generate"](raw)
+            try:
+                return self.ns["generate"](raw)
+            except Exception as exc:
+                # Closed classifications, no raw prompt, response or credentials.
+                from apps.api.services.hf_space_adapter import event_error_reason
+                reason=event_error_reason(str(exc))
+                print(json.dumps({"generation_failure_type":type(exc).__name__,"generation_failure_category":reason}),flush=True)
+                return {"diagnostic_error":reason}
     def adapter(self,origin,token,*,expected_model):
         import httpx
         from apps.api.services.hf_space_adapter import HFSpaceAdapter
