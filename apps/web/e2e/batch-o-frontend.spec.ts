@@ -9,6 +9,12 @@ for(const viewport of [{width:390,height:844},{width:768,height:1024}]){
  test('all eleven sections at '+viewport.width+'px',async({page})=>{
  test.setTimeout(120000);await page.setViewportSize(viewport);await register(page);
  for(const tab of tabs){const nav=page.getByRole('navigation',{name:'Workspace sections'});const button=nav.getByRole('button',{name:new RegExp(tab)});await button.focus();await page.keyboard.press('Enter');await expect(button).toHaveAttribute('aria-current','page');await expect(page.getByRole('main',{name:tab,exact:true})).toBeVisible();await expect(page.getByText('Loading workspace view…')).toHaveCount(0);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();}
+ // The Settings component mounts before its retention and security requests
+ // finish. Their asynchronous content changes the deletion panel's position.
+ // Wait for the fresh owner's visible loaded state, then exercise real clicks.
+ await expect(page.getByRole('button',{name:'Save retention policy'})).toBeEnabled();
+ await expect(page.getByRole('heading',{name:'Active sessions (1)',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Workspace members',exact:true})).toBeVisible();
  const deletion=page.getByRole('region',{name:'Workspace deletion'});await expect(deletion).toBeVisible();const prepare=deletion.getByRole('button',{name:'Prepare workspace deletion'});await expect(prepare).toBeEnabled();await prepare.click();await expect(deletion.getByLabel('Deletion confirmation')).toBeVisible();await expect(deletion.getByRole('button',{name:'Permanently delete workspace'})).toBeDisabled();await deletion.getByRole('button',{name:'Cancel deletion'}).click();await expect(prepare).toBeVisible();
  });
 }
