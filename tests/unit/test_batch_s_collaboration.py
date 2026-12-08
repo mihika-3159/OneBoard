@@ -280,8 +280,8 @@ def test_reviewer_uses_exact_relevant_fields_and_keeps_labels_and_numbers_out_of
     assert "copy the chosen sentence verbatim, including its punctuation" in analyst
     assert "compare only the named field and its exact recorded values" in reviewer.lower()
     assert reviewer.count("The recorded status indicates risk.")==1
-    assert reviewer.index("Earlier conclusions to assess") < reviewer.index("Authorized record snapshots")
-    assert "at most twenty words" in reviewer
-    assert "Use revise only if a relevant recorded value actually contradicts the claim" in reviewer
+    assert reviewer.index("Authorized record snapshots") < reviewer.index("Earlier conclusions to assess")
+    assert 'keys "verdict", "references", "analysis"' in reviewer
+    assert "establish the conclusion (support), establish its opposite (revise), or establish neither (insufficient_evidence)" in reviewer
     assert "Put reference labels only in references" in reviewer
     assert "omit unrelated amounts, counts, identifiers and reference labels from analysis" in reviewer.lower()
