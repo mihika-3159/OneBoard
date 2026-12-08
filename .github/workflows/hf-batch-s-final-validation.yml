@@ -1,11 +1,16 @@
 name: OneBoard Batch S final validation
 on:
   workflow_dispatch:
+    inputs:
+      stage:
+        description: 'Validation stage (holdout or council)'
+        type: choice
+        options: [holdout, council]
+        default: holdout
   push:
     branches: [fix/p0-auth-tenant-isolation]
     paths:
-      - 'scripts/verify_batch_s_holdout.py'
-      - '.github/workflows/hf-batch-s-final-validation.yml'
+      - 'scripts/batch_s_validation_request.json'
 permissions:
   contents: read
 concurrency:
@@ -34,10 +39,12 @@ jobs:
           python -m pytest -q tests/unit/test_batch_s_collaboration.py tests/unit/test_batch_h_agent_runtime.py tests/unit/test_calculation_tools.py tests/unit/test_hf_space_adapter.py
           python -m scripts.check_hf_wake_safety
           python -m py_compile scripts/verify_batch_s_holdout.py scripts/verify_hf_application.py
-      - name: Evaluate frozen unseen cases and the full authenticated council
+      - name: Evaluate one independently restorable validation stage
         env:
           HF_SPACE_DEPLOY_TOKEN: ${{ secrets.HF_SPACE_DEPLOY_TOKEN }}
-        run: python -m scripts.verify_batch_s_holdout
+          VALIDATION_STAGE: ${{ inputs.stage }}
+        run: |
+          python -m scripts.verify_batch_s_holdout --stage "${VALIDATION_STAGE:-$(python -c 'import json; print(json.load(open("scripts/batch_s_validation_request.json"))["stage"])')}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

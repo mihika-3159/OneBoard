@@ -1,4 +1,5 @@
 """Frozen novel synthetic collaboration cases; no production changes or model tuning."""
+import argparse
 import asyncio
 import json
 import os
@@ -117,23 +118,26 @@ async def exercise(origin,token):
             and missing.get("external_effects_enabled") is False}
 
 def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--stage",choices=("holdout","council"),required=True)
+    args=parser.parse_args()
     token=os.environ["HF_SPACE_DEPLOY_TOKEN"]
     api=HfApi(token=token)
-    report={"protocol":"batch_s_holdout_v1","passed":False,"baseline_retained":False,"council_passed":False}
+    report={"protocol":"batch_s_final_validation_v2","stage":args.stage,
+            "passed":False,"baseline_retained":False,"council_passed":False}
     try:
         restore(api,token)
         origin=diagnostic_origin(api,token,BENCHMARK_MODEL)
-        report.update(asyncio.run(exercise(origin,token)))
-        # Council is independent of the holdout quality result, but never start
-        # more GPU requests after a provider rejection or incomplete generation.
-        if report.get("provider_complete"):
+        if args.stage=="holdout":
+            report.update(asyncio.run(exercise(origin,token)))
+        else:
             result=subprocess.run([sys.executable,"-m","scripts.verify_hf_application","--candidate"],
                 check=False,timeout=900)
             report["council_passed"]=result.returncode==0
-        else:
-            report["council_skipped"]="Incomplete provider evaluation; no additional GPU requests"
+            report["passed"]=report["council_passed"]
     except Exception as exc:
         report["failure_type"]=type(exc).__name__
+        report["failure_category"]=getattr(exc,"reason","validation_failed")
     finally:
         try:
             restore(api,token)
@@ -141,7 +145,7 @@ def main():
         finally:
             REPORT.write_text(json.dumps(report,indent=2))
             print(json.dumps(report,sort_keys=True))
-    return 0 if report.get("passed") and report.get("council_passed") and report.get("baseline_retained") else 1
+    return 0 if report.get("passed") and report.get("baseline_retained") else 1
 
 if __name__=="__main__":
     raise SystemExit(main())

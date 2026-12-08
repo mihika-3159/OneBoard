@@ -6,8 +6,6 @@ on:
     paths:
       - 'deploy/hf-space/**'
       - 'scripts/deploy_hf_space.py'
-      - 'scripts/verify_hf_application.py'
-      - '.github/workflows/hf-pilot.yml'
 permissions:
   contents: read
 concurrency:
