@@ -243,7 +243,7 @@ class CouncilEngine:
                         'Example shape: {"position":"at most 80 words","evidence":["E1"],"forecast":null}. '
                         'Select only relevant evidence labels that actually appear in the inventory; use [] if none. '
                         + ('Use at most 35 words. ' if pilot else 'Use at most 80 words. ')
-                        + 'Give a qualitative recommended action as position without numerical literals; cite evidence labels instead. Set forecast:null. Numerical forecasts require the deterministic forecast tool; do not calculate or invent figures.'
+                        + 'Write position as a standalone qualitative action in plain words. Do not put digits, amounts, dates, numerical quantities or citation labels in position. Put evidence labels ONLY in the separate evidence array. Set forecast:null. Numerical forecasts require the deterministic forecast tool; do not calculate or invent figures.'
                     )}],
                     system_prompt=f"Act as {name}; use only supplied facts. "+DATA_BOUNDARY,
                     format_json=True, **pilot_options(160)

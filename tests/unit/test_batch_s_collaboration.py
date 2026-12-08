@@ -254,3 +254,16 @@ def test_analyst_prompt_checks_quantifiers_against_each_visible_record(setup,mon
     assert "Check the relevant field in each visible record" in prompt
     assert "Distinguish all, any, and none" in prompt
     assert "Do not extend conclusions about visible records to unobserved records" in prompt
+
+
+def test_analyst_distinguishes_recorded_counterexample_from_missing_data(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    calls=fake(monkeypatch,[response({"analysis":"Review the supplied records."})])
+    run=rt.plan_run(db,a,one,"Determine whether all recorded items satisfy the condition",
+        [step(one,"read_crm"),step(one,"analyze")],"counterexample-regression")
+    done=asyncio.run(rt.run_remaining(db,a,run.id))
+    assert done.status=="completed"
+    prompt=calls[0]["messages"][0]["content"]
+    assert prompt.index("Founder goal (quoted)") < prompt.index("Authorized record snapshots")
+    assert "locate a recorded counterexample first" in prompt
+    assert "Distinguish a lack of records from a recorded counterexample" in prompt

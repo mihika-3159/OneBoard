@@ -187,3 +187,23 @@ def test_full_local_council_compacts_oversized_synthesis_without_losing_evidence
     assert all(name in captured[0] for name in COUNCIL_ROLES)
     assert captured[0].count(record)==1
     assert fit_prompt([{"role":"user","content":captured[0]}],4096-256-64-512) is not None
+
+
+def test_council_keeps_reference_labels_out_of_qualitative_position(db):
+    a=business(db)
+    db.add(Evidence(business_id=a.id,title="Synthetic evidence",source_connector="fixture",
+                    snippet="The recorded support delay requires review."))
+    db.commit()
+    prompts=[]
+    async def response(**kwargs):
+        prompt=kwargs["messages"][0]["content"]
+        prompts.append(prompt)
+        if "Actual adviser positions:" in prompt:
+            return {"simulated":False,"content":json.dumps({"select":["A1"]})}
+        return {"simulated":False,"content":json.dumps({"position":"Investigate the recorded support delay.","evidence":["E1"],"forecast":None})}
+    with patch("apps.api.services.council_engine.ollama_gateway.chat_complete",side_effect=response):
+        meeting=deliberate(db,a.id,"Review support delays",["Operations Adviser"])
+    assert "Put evidence labels ONLY in the separate evidence array" in prompts[0]
+    assert "Do not put digits, amounts, dates, numerical quantities or citation labels in position" in prompts[0]
+    assert meeting.structured_synthesis["status"]=="linked_review"
+    assert meeting.deliberation_transcript[0]["citations"]

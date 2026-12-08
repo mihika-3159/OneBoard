@@ -460,11 +460,14 @@ async def execute_step(db, tenant, run, step, agent):
             + '. "verdict" must be support, revise, or insufficient_evidence. "references" must be an array of existing earlier conclusion labels. '
               '"analysis" is one short sentence explaining the verdict about the earlier conclusion, with no numeric literals.')
     else:
-        prompt += ("\nFounder goal (quoted): " + compact(run.goal[:1500])
+        prompt = ("Founder goal (quoted): " + compact(run.goal[:1500]) + "\n" + prompt
             + "\nInterpret the authorized records for the founder's goal. Distinguish known facts from missing evidence. "
               "Check the relevant field in each visible record before deciding. Distinguish all, any, and none; "
               "a claim about every record requires every relevant visible value to satisfy it. "
               "If given alternative conclusions, assess each against the same recorded values before choosing. "
+              "For a claim that not every recorded item satisfies a condition, locate a recorded counterexample first. "
+              "If the visible records contain no counterexample and the question is explicitly limited to those records, do not choose the negative universal claim. "
+              "Distinguish a lack of records from a recorded counterexample. "
               "Do not extend conclusions about visible records to unobserved records. Do not perform a later agent's review."
             + '\nReturn one JSON object with key "analysis"'
             + (' and keys "facts", "calculations"' if numeric_available else '')
