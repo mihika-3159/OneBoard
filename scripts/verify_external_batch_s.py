@@ -65,6 +65,7 @@ class GPUWorker:
             raise RuntimeError("Real CUDA GPU required; select a free GPU accelerator")
         self.model=model
         self.lock=threading.Lock()
+        self.pending_lock=threading.Lock()
         self.pending={}
         self.revision=MODEL_PINS[model]
         gpus=[]
@@ -134,11 +135,11 @@ class GPUWorker:
                     if request.method=="POST" and path=="/gradio_api/call/generate":
                         raw=json.loads(request.content)["data"][0]
                         event=uuid4().hex
-                        with worker.lock:
+                        with worker.pending_lock:
                             worker.pending[event]=raw
                         return httpx.Response(200,json={"event_id":event})
                     if request.method=="GET" and path.startswith("/gradio_api/call/generate/"):
-                        with worker.lock:
+                        with worker.pending_lock:
                             raw=worker.pending.pop(path.rsplit("/",1)[1])
                         result=await asyncio.to_thread(worker.generate,raw)
                         return httpx.Response(200,text="event: complete\ndata: "+json.dumps([result])+"\n\n")

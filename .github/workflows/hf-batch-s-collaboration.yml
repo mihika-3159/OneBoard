@@ -4,10 +4,7 @@ on:
   push:
     branches: [fix/p0-auth-tenant-isolation]
     paths:
-      - '.github/workflows/hf-batch-s-collaboration.yml'
-      - 'scripts/benchmark_batch_s.py'
-      - 'scripts/benchmark_hf_models.py'
-      - 'scripts/check_hf_wake_safety.py'
+      - 'scripts/batch_s_paired_validation_request.json'
 permissions:
   contents: read
 concurrency:
