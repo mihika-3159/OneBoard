@@ -40,8 +40,8 @@ def passed_case(case):
             and case.get("analysis_correct") is True and case.get("review_correct") is True
             and case.get("external_effects_enabled") is False)
 
-async def exercise(origin,token):
-    gateway=LiveGateway(origin,token,BENCHMARK_MODEL)
+async def exercise(origin,token,*,gateway=None,model=BENCHMARK_MODEL):
+    gateway=gateway if gateway is not None else LiveGateway(origin,token,model)
     engine=create_engine("sqlite://")
     Base.metadata.create_all(engine)
     results=[]
@@ -56,10 +56,10 @@ async def exercise(origin,token):
                 db.commit()
                 analyst=CustomAgent(id="analyst-"+str(i),business_id=tenant,name="Analyst",role_title="Record analyst",
                     system_prompt="Interpret exact authorized record values without inventing facts.",
-                    allowed_tools=["read_crm"],max_steps=2,selected_model=BENCHMARK_MODEL)
+                    allowed_tools=["read_crm"],max_steps=2,selected_model=model)
                 reviewer=CustomAgent(id="reviewer-"+str(i),business_id=tenant,name="Verifier",role_title="Independent reviewer",
                     system_prompt="Assess the actual earlier claim against authorized evidence.",
-                    allowed_tools=["read_crm"],max_steps=1,selected_model=BENCHMARK_MODEL)
+                    allowed_tools=["read_crm"],max_steps=1,selected_model=model)
                 db.add_all([analyst,reviewer]+[Customer(id=f"row-{i}-{j}",business_id=tenant,name="Synthetic customer",status=status)
                     for j,status in enumerate(case["statuses"])])
                 db.commit()
@@ -111,7 +111,7 @@ async def exercise(origin,token):
     usage=gateway.adapter.usage()
     complete=(not gateway.failed and len(gateway.calls)==7 and all(c["status"]=="complete" for c in gateway.calls)
               and usage["attempts"]==usage["completed"]==usage["measured_calls"]==7)
-    return {"model":BENCHMARK_MODEL,"protocol":"batch_s_holdout_v1","synthetic_only":True,
+    return {"model":model,"protocol":"batch_s_holdout_v1","synthetic_only":True,
         "cases":results,"missing_evidence":missing,"calls":gateway.calls,"usage":usage,
         "provider_complete":complete,"passed":complete and len(results)==len(CASES)
             and all(passed_case(c) for c in results) and missing.get("correct") is True
