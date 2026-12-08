@@ -5,6 +5,10 @@ on:
     branches: [fix/p0-auth-tenant-isolation]
     paths:
       - 'scripts/verify_local_batch_s.py'
+      - 'scripts/verify_batch_s_holdout.py'
+      - 'apps/api/services/agent_runtime.py'
+      - 'apps/api/services/council_engine.py'
+      - 'apps/api/services/council_evidence.py'
       - '.github/workflows/local-batch-s-validation.yml'
 permissions:
   contents: read
@@ -42,7 +46,7 @@ jobs:
       - name: Run focused regression tests
         run: |
           python -m py_compile scripts/verify_local_batch_s.py scripts/verify_batch_s_holdout.py
-          python -m pytest -q tests/unit/test_batch_s_collaboration.py tests/unit/test_batch_h_agent_runtime.py tests/unit/test_calculation_tools.py tests/unit/test_hf_space_adapter.py tests/unit/test_local_batch_s_identity.py
+          python -m pytest -q tests/unit/test_batch_s_collaboration.py tests/unit/test_batch_h_agent_runtime.py tests/unit/test_calculation_tools.py tests/unit/test_hf_space_adapter.py tests/unit/test_local_batch_s_identity.py tests/unit/test_council_grounding.py tests/unit/test_council_selection_protocol.py
       - name: Install verified existing Ollama CI version
         run: |
           curl -fL --retry 3 https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-linux-amd64.tar.zst -o /tmp/ollama.tar.zst

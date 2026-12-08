@@ -176,7 +176,7 @@ def test_full_local_council_compacts_oversized_synthesis_without_losing_evidence
             return {"simulated":False,"content":json.dumps({"select":["A1","A9"]})}
         if " position:" in prompt:
             return {"simulated":False,"content":"Review the recorded capacity before expansion."}
-        position="Review the recorded capacity and investigate the onboarding delay before expanding. " * 3
+        position="Review the recorded capacity and investigate the onboarding delay before expanding. " * 2
         return {"simulated":False,"content":json.dumps({"position":position,"evidence":["E1"],"forecast":None})}
     with patch("apps.api.services.council_engine.ollama_gateway.chat_complete",side_effect=live_response):
         meeting=deliberate(db,a.id,"Review onboarding capacity",list(COUNCIL_ROLES))
