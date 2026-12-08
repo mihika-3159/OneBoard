@@ -186,7 +186,9 @@ def decode_access_token(token: str) -> Dict[str, Any]:
             if len(previous) < 32 or previous == SECRET_KEY or previous == "oneboard-LOCAL-DEMO-ONLY-NOT-FOR-PRODUCTION" or not hmac.compare_digest(sig,hmac.new(previous.encode("utf-8"),payload_b64.encode("utf-8"),hashlib.sha256).hexdigest()):
                 raise ValueError("Invalid signature")
 
-        padding = "=" * (4 - len(payload_b64) % 4)
+        # Strict Base64 decoding on Python 3.13 rejects surplus padding,
+        # including four unnecessary characters for an aligned payload.
+        padding = "=" * (-len(payload_b64) % 4)
         decoded = base64.b64decode(payload_b64 + padding, altchars=b"-_", validate=True)
         if base64.urlsafe_b64encode(decoded).decode("ascii").rstrip("=") != payload_b64:
             raise ValueError("Noncanonical token encoding")

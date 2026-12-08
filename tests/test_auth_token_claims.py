@@ -59,3 +59,13 @@ def test_valid_signature_does_not_permit_noncanonical_encoding():
     encoded=create_access_token("user","tenant").split(".")[0]+"="
     signature=hmac.new(SECRET_KEY.encode(),encoded.encode(),hashlib.sha256).hexdigest()
     with pytest.raises(ValueError):decode_access_token(encoded+"."+signature)
+
+
+@pytest.mark.parametrize("remainder",[0,2,3])
+def test_valid_issuer_token_round_trip_at_every_base64_alignment(remainder):
+    # An unpadded encoding of canonical bytes can have these three lengths.
+    # Python 3.13 rejects the old four surplus '=' characters for remainder zero.
+    tokens=[create_access_token("user"+"x"*i,"tenant",jti="fixed-session") for i in range(3)]
+    token=next(t for t in tokens if len(t.split(".")[0])%4==remainder)
+    assert decode_access_token(token)["biz"]=="tenant"
+    assert decode_access_token(token)["jti"]=="fixed-session"
