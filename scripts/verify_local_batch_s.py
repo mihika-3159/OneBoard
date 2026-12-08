@@ -172,11 +172,12 @@ def council(audit):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--stage",choices=("holdout","council"),required=True)
+    parser.add_argument("--stage",choices=("holdout","fresh_holdout","council"),required=True)
     args=parser.parse_args()
     registry_digest=os.environ["ONEBOARD_LOCAL_REGISTRY_DIGEST"]
     local_digest=os.environ["ONEBOARD_LOCAL_MODEL_DIGEST"]
-    report={"stage":args.stage,"passed":False,"synthetic_only":True,"gpu_gate_satisfied":False}
+    report={"stage":args.stage,"passed":False,"synthetic_only":True,"gpu_gate_satisfied":False,
+        "source_revision":os.environ.get("GITHUB_SHA")}
     with tempfile.TemporaryDirectory(prefix="oneboard-local-validation-") as root:
         os.environ.update({"DATABASE_URL":"sqlite:///"+str(Path(root)/"test.sqlite3"),
             "AUTH_SECRET_KEY":"synthetic-ci-only-"+uuid4().hex,"ONEBOARD_PRODUCTION_MODE":"false",
@@ -190,9 +191,9 @@ def main():
             os.environ["OLLAMA_MODEL_DIGESTS"]=json.dumps({MODEL:report["identity"]["digest"]})
             from apps.api.services.ollama_gateway import ollama_gateway
             audit=AuditedGateway(ollama_gateway.chat_complete)
-            if args.stage=="holdout":
+            if args.stage in ("holdout","fresh_holdout"):
                 from scripts.verify_batch_s_holdout import exercise
-                report["result"]=asyncio.run(exercise(None,None,gateway=audit,model=MODEL))
+                report["result"]=asyncio.run(exercise(None,None,gateway=audit,model=MODEL,fresh=args.stage=="fresh_holdout"))
             else:
                 report["result"]=council(audit)
             report["calls"]=audit.calls

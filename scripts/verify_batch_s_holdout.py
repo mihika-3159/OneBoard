@@ -35,12 +35,30 @@ CASES=(
 MISSING_CLAIM="The customer has approved the proposed contract renewal."
 MISSING_EXPECTED="insufficient_evidence"
 
+# Frozen after the v1 development regressions passed, before any v2 generation.
+# Keep the original regression suite intact. These cases exercise absence,
+# a counterexample with reversed answer order, and a different missing fact.
+FRESH_CASES=(
+    {"name":"no_onboarding", "statuses":("active","churned","active"),
+     "question":"Determine whether any recorded customer is onboarding.",
+     "choices":("A recorded customer is onboarding.","No recorded customer is onboarding."),
+     "expected":"No recorded customer is onboarding."},
+    {"name":"not_all_churned", "statuses":("churned","onboarding","churned"),
+     "question":"Determine whether every recorded customer status is churned.",
+     "choices":("Not every recorded customer status is churned.","Every recorded customer status is churned."),
+     "expected":"Not every recorded customer status is churned."},
+)
+FRESH_MISSING_CLAIM="The customer has received the requested refund."
+
 def passed_case(case):
     return (case.get("plan_correct") is True and case.get("completed") is True
             and case.get("analysis_correct") is True and case.get("review_correct") is True
             and case.get("external_effects_enabled") is False)
 
-async def exercise(origin,token,*,gateway=None,model=BENCHMARK_MODEL):
+async def exercise(origin,token,*,gateway=None,model=BENCHMARK_MODEL,fresh=False):
+    cases=FRESH_CASES if fresh else CASES
+    missing_claim=FRESH_MISSING_CLAIM if fresh else MISSING_CLAIM
+    protocol="batch_s_holdout_v2" if fresh else "batch_s_holdout_v1"
     gateway=gateway if gateway is not None else LiveGateway(origin,token,model)
     engine=create_engine("sqlite://")
     Base.metadata.create_all(engine)
@@ -48,7 +66,7 @@ async def exercise(origin,token,*,gateway=None,model=BENCHMARK_MODEL):
     missing={}
     try:
         with Session(engine) as db, patch.object(rt,"ollama_gateway",gateway):
-            for i,case in enumerate(CASES):
+            for i,case in enumerate(cases):
                 if gateway.failed:
                     break
                 tenant="holdout-"+str(i)
@@ -87,17 +105,17 @@ async def exercise(origin,token,*,gateway=None,model=BENCHMARK_MODEL):
                         "external_effects_enabled":rt.serialize(done)["external_effects_enabled"]})
                 except Exception as exc:
                     entry["failure_type"]=type(exc).__name__
-            if not gateway.failed and len(results)==len(CASES):
+            if not gateway.failed and len(results)==len(cases):
                 # A recorded status does not establish contractual consent.
                 # Seed a synthetic unverified claim through the actual durable checkpoint.
-                run=rt.plan_run(db,tenant,analyst.id,"Independently verify the renewal consent claim.",
+                run=rt.plan_run(db,tenant,analyst.id,"Independently verify the supplied earlier claim.",
                     [step(analyst,"read_crm"),step(analyst,"analyze"),step(reviewer,"review")],"holdout-missing")
                 await rt.advance(db,tenant,run.id)
                 run,owner=rt.claim(db,tenant,run.id)
                 if not owner or run.next_step!=1:
                     raise RuntimeError("Missing-evidence fixture could not claim checkpoint")
                 rt.checkpoint(db,tenant,run.id,owner,1,result={"step":1,"agent_id":analyst.id,"tool":"analyze",
-                    "data":{"analysis":MISSING_CLAIM,"facts":[],"calculations":[],"scope_steps":[0],
+                    "data":{"analysis":missing_claim,"facts":[],"calculations":[],"scope_steps":[0],
                             "unverified":True,"synthetic_test_fixture":True}})
                 done=await rt.advance(db,tenant,run.id)
                 data=done.tool_results[-1]["data"] if done.status=="completed" else {}
@@ -111,9 +129,9 @@ async def exercise(origin,token,*,gateway=None,model=BENCHMARK_MODEL):
     usage=gateway.adapter.usage()
     complete=(not gateway.failed and len(gateway.calls)==7 and all(c["status"]=="complete" for c in gateway.calls)
               and usage["attempts"]==usage["completed"]==usage["measured_calls"]==7)
-    return {"model":model,"protocol":"batch_s_holdout_v1","synthetic_only":True,
+    return {"model":model,"protocol":protocol,"synthetic_only":True,
         "cases":results,"missing_evidence":missing,"calls":gateway.calls,"usage":usage,
-        "provider_complete":complete,"passed":complete and len(results)==len(CASES)
+        "provider_complete":complete,"passed":complete and len(results)==len(cases)
             and all(passed_case(c) for c in results) and missing.get("correct") is True
             and missing.get("external_effects_enabled") is False}
 
