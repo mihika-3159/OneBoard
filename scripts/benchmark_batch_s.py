@@ -91,8 +91,8 @@ class LiveGateway:
 def step(agent,tool):
     return {"agent_id":agent.id,"tool":tool}
 
-async def evaluate_model(origin,token,model):
-    gateway=LiveGateway(origin,token,model)
+async def evaluate_model(origin,token,model,*,gateway=None):
+    gateway=gateway if gateway is not None else LiveGateway(origin,token,model)
     engine=create_engine("sqlite://")
     Base.metadata.create_all(engine)
     report={"model":model,"plan":{},"end_to_end":{},"seeded_reviews":[]}

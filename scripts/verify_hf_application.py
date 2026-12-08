@@ -27,9 +27,13 @@ def main():
     origin=info.host
     if not isinstance(origin,str) or not re.fullmatch(r"https://[a-z0-9-]+\.hf\.space",origin):
         raise SystemExit("Invalid Space origin")
+    run_validation(origin,token,candidate=args.candidate)
+
+def run_validation(origin,token,*,candidate=False,adapter_factory=None,execution_provider="huggingface_zerogpu"):
+    """The same authenticated application checks; optional isolated test transport."""
     with tempfile.TemporaryDirectory(prefix="oneboard-hf-app-") as root:
         os.environ.update({
-            "DATABASE_URL":"sqlite:///"+str(Path(root)/"pilot.sqlite3"),
+            "DATABASE_URL":os.environ["DATABASE_URL"] if adapter_factory is not None else "sqlite:///"+str(Path(root)/"pilot.sqlite3"),
             "ONEBOARD_PRODUCTION_MODE":"false","ONEBOARD_DEMO_MODE":"false",
             "AUTH_SECRET_KEY":"synthetic-ci-only-auth-secret-"+uuid4().hex,
             "HF_SPACE_PILOT":"true","HF_SPACE_ORIGIN":origin,"HF_SPACE_TOKEN":token,
@@ -40,13 +44,13 @@ def main():
         from fastapi.testclient import TestClient
         from apps.api.services.hf_space_adapter import MODEL as BASELINE_MODEL, BENCHMARK_MODEL, HFSpaceAdapter
         gateway_module=importlib.import_module("apps.api.services.ollama_gateway")
-        MODEL=BENCHMARK_MODEL if args.candidate else BASELINE_MODEL
-        if args.candidate:
+        MODEL=BENCHMARK_MODEL if candidate else BASELINE_MODEL
+        if candidate:
             # The actual application gateway, routing and API stay in use.
             # Change only the pinned model in this disposable test process.
             # No application source, deployment setting or production model changes.
             gateway_module.HF_PILOT_MODEL=MODEL
-            gateway_module.ollama_gateway._adapters[origin]=HFSpaceAdapter(origin,token,expected_model=MODEL)
+            gateway_module.ollama_gateway._adapters[origin]=(adapter_factory(origin,token,expected_model=MODEL) if adapter_factory is not None else HFSpaceAdapter(origin,token,expected_model=MODEL))
         from apps.api.main import app
         from apps.api.core.database import init_db,SessionLocal
         from apps.api.models.decision_evidence import Evidence
@@ -57,7 +61,7 @@ def main():
         from apps.api.services.inference_budget import inference_tenant
         from apps.api.services.untrusted_content import DATA_BOUNDARY,quoted_data
         init_db()
-        evidence={"model":MODEL,"origin":origin,"synthetic_only":True,"candidate_evaluation":args.candidate,"status":"incomplete","checks":{}}
+        evidence={"model":MODEL,"origin":origin,"synthetic_only":True,"candidate_evaluation":candidate,"execution_provider":execution_provider,"status":"incomplete","checks":{}}
         try:
             with TestClient(app) as client:
                 def register(label):
