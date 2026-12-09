@@ -285,3 +285,13 @@ def test_reviewer_uses_exact_relevant_fields_and_keeps_labels_and_numbers_out_of
     assert "establish the conclusion (support), establish its opposite (revise), or establish neither (insufficient_evidence)" in reviewer
     assert "Put reference labels only in references" in reviewer
     assert "omit unrelated amounts, counts, identifiers and reference labels from analysis" in reviewer.lower()
+
+
+def test_review_has_bounded_headroom_for_full_structured_result(setup,monkeypatch):
+    db,a,_,(one,two,foreign)=setup
+    calls=fake(monkeypatch,[response({"analysis":"The recorded status indicates risk."}),
+        response({"analysis":"The status supports the conclusion.","verdict":"support","references":["A1"]})])
+    run=rt.plan_run(db,a,one,"Inspect recorded risk",[step(one,"read_crm"),step(one,"analyze"),step(two,"review")],"review-output-budget")
+    done=asyncio.run(rt.run_remaining(db,a,run.id))
+    assert done.status=="completed"
+    assert [call["max_output_tokens"] for call in calls]==[192,256]

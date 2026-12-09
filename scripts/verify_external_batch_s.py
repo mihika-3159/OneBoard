@@ -91,6 +91,17 @@ class GPUWorker:
         body=body.replace('inputs={k:v.to("cuda") for k,v in inputs.items()}',
                           'inputs={k:v.to(model.get_input_embeddings().weight.device) for k,v in inputs.items()}')
         body=body.replace("torch.cuda.synchronize()","synchronize_all()")
+        # Synthetic-only instrumentation: distinguish an exhausted token budget
+        # from other invalid JSON without accepting, repairing or replaying it.
+        anchor='        except ValueError:raise gr.Error("Model did not produce a JSON object") from None'
+        if body.count(anchor)!=1:
+            raise RuntimeError("Generation diagnostic anchor mismatch")
+        body=body.replace(anchor,'''        except ValueError as exc:
+            print(json.dumps({"structured_rejection":True,"generated_tokens":int(generated.numel()),
+                "requested_limit":limit,"hit_token_limit":int(generated.numel())>=limit,
+                "parse_error_type":type(exc).__name__,"parse_error_position":getattr(exc,"pos",None),
+                "decoded_characters":len(content)}),flush=True)
+            raise gr.Error("Model did not produce a JSON object") from None''',1)
         from transformers import AutoModelForCausalLM,AutoTokenizer
         from lmformatenforcer import JsonSchemaParser
         from lmformatenforcer.integrations.transformers import build_transformers_prefix_allowed_tokens_fn
@@ -113,6 +124,7 @@ class GPUWorker:
             "parameter_devices":sorted({str(p.device) for p in loaded.parameters()}),"gpu":gpus,
             "torch":torch.__version__,"transformers":transformers.__version__,
             "original_source_sha256":hashlib.sha256(source.encode()).hexdigest(),
+            "executed_body_sha256":hashlib.sha256(body.encode()).hexdigest(),
             "provider":"external_notebook_cuda","quantized":False,"native_bf16_all":all(g["native_bf16"] for g in gpus)}
     def generate(self,raw):
         with self.lock:

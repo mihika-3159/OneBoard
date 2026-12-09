@@ -493,7 +493,10 @@ async def execute_step(db, tenant, run, step, agent):
         response = await ollama_gateway.chat_complete(
             messages=[{"role":"user","content":prompt}],
             system_prompt=quoted_data("agent_config", agent.system_prompt, 600) + " " + DATA_BOUNDARY,
-            model=agent.selected_model, format_json=True, max_output_tokens=192)
+            # Reviews carry verdict, references and explanation, and sometimes
+            # deterministic-tool requests. Give both comparison models the
+            # same bounded headroom; still reject incomplete generations.
+            model=agent.selected_model, format_json=True, max_output_tokens=256 if tool == "review" else 192)
     if response.get("simulated") or response.get("output_limit_reached") or not response.get("content"):
         raise ValueError("No complete genuine model result")
     raw = response["content"]

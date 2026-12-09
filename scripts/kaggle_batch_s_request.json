@@ -1,5 +1,5 @@
 {
-  "purpose": "Retry only after prior read-only probe failed before GPU submission",
-  "request": "cli-dependency-correction-2026-12-08",
+  "purpose": "Revalidate all Batch S stages after common bounded review-output headroom correction and invalid-JSON diagnostics",
+  "request": "review-budget-2026-12-09",
   "max_submissions": 1
 }
