@@ -240,9 +240,10 @@ class CouncilEngine:
                         f"Focus: {role['focus']}.\n"
                         f"{evidence_text}\n"
                         'Return one compact JSON object with keys position, evidence, forecast. '
-                        'Example shape: {"position":"at most 80 words","evidence":["E1"],"forecast":null}. '
-                        'Select only relevant evidence labels that actually appear in the inventory; use [] if none. '
-                        + ('Use at most 35 words. ' if pilot else 'Use at most 80 words. ')
+                        + ('Example shape: {"position":"at most 80 words","evidence":["E1"],"forecast":null}. '
+                           if pilot else 'Example shape: {"position":"Review relevant records.","evidence":["E1"],"forecast":null}. ')
+                        + 'Select only relevant evidence labels that actually appear in the inventory; use [] if none. '
+                        + 'Use at most 35 words. '
                         + 'Write position as a standalone qualitative action in plain words. Do not put digits, amounts, dates, numerical quantities or citation labels in position. Put evidence labels ONLY in the separate evidence array. Set forecast:null. Numerical forecasts require the deterministic forecast tool; do not calculate or invent figures.'
                     )}],
                     system_prompt=f"Act as {name}; use only supplied facts. "+DATA_BOUNDARY,

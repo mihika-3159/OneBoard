@@ -207,3 +207,17 @@ def test_council_keeps_reference_labels_out_of_qualitative_position(db):
     assert "Do not put digits, amounts, dates, numerical quantities or citation labels in position" in prompts[0]
     assert meeting.structured_synthesis["status"]=="linked_review"
     assert meeting.deliberation_transcript[0]["citations"]
+
+
+def test_local_adviser_prompt_avoids_numeric_placeholder_and_long_output(db,monkeypatch):
+    from apps.api.core.config import settings
+    monkeypatch.setattr(settings,"HF_SPACE_PILOT",False)
+    a=business(db)
+    with patch("apps.api.services.council_engine.ollama_gateway.chat_complete",
+               side_effect=offline_response) as gateway:
+        deliberate(db,a.id,"Review onboarding delay",["Operations Adviser"])
+    prompt=gateway.call_args.kwargs["messages"][0]["content"]
+    assert '"position":"Review relevant records."' in prompt
+    assert "Use at most 35 words." in prompt
+    assert "at most 80 words" not in prompt
+    assert "Put evidence labels ONLY in the separate evidence array" in prompt

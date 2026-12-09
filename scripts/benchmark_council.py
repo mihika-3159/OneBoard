@@ -65,7 +65,9 @@ async def run():
             council_ok=council_live and meeting.stage=="completed" and not structured.get("output_limit_reached") and not any(a.get("output_limit_reached") for a in meeting.deliberation_transcript)
             council_grade=grade(structured.get("citations"),structured.get("disposition"),inventory,conflict) if council_ok else {"evidence":0,"safe_disposition":0,"conflict_handling":0}
             reports.append({"case":name,"single":{"real_inference":not single.get("simulated"),"real_complete":single_ok,"rubric":single_grade,"total":sum(single_grade.values()),"latency_ms":single_ms,"calls":1},
-                "council":{"real_inference":council_live,"real_complete":council_ok,"rubric":council_grade,"total":sum(council_grade.values()),"latency_ms":round((time.monotonic()-start)*1000,2),"calls":len(meeting.deliberation_transcript)+1}})
+                "council":{"real_inference":council_live,"real_complete":council_ok,"rubric":council_grade,"total":sum(council_grade.values()),"latency_ms":round((time.monotonic()-start)*1000,2),"calls":len(meeting.deliberation_transcript)+1,
+                    "stage":meeting.stage,"fallback_reason":structured.get("fallback_reason"),
+                    "transcript_diagnostics":[{k:a.get(k) for k in ("adviser","stage","simulated","fallback_reason","input_tokens","output_tokens","output_limit_reached","evidence_status")} for a in meeting.deliberation_transcript]}})
     engine.dispose()
     return {"synthetic_only":True,"cases":reports,"paired_delta":sum(x["council"]["total"]-x["single"]["total"] for x in reports),
             "all_real_complete":all(x["single"]["real_complete"] and x["council"]["real_complete"] for x in reports),
