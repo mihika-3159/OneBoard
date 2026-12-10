@@ -246,3 +246,51 @@ def test_failed_draft_is_not_replayed_after_uncertain_result(records):
     assert db.query(SideEffectOutbox).filter_by(
         business_id=tenant, run_id=interrupted.id
     ).count() == 0
+
+
+@pytest.mark.parametrize("invalid_balance", ["-0.01", "NaN", "Infinity", "-Infinity"])
+def test_invalid_ledger_balance_cannot_succeed_as_workflow_read(
+    records, monkeypatch, invalid_balance
+):
+    """Read-stage financial evidence must meet the same deterministic bounds
+    as calculation and reminder-drafting stages before exposure or checkpoint.
+    """
+    from decimal import Decimal
+    from apps.api.services import finance_ledger
+    from apps.api.models.operations import SideEffectOutbox
+
+    db, tenant, _ = records
+    monkeypatch.setattr(
+        finance_ledger, "invoice_balance",
+        lambda *_: Decimal(invalid_balance),
+    )
+
+    with pytest.raises(ValueError, match="invoice.balance"):
+        ToolRegistry.read_overdue_invoices(db, tenant)
+
+    definition = WorkflowDefinition(
+        business_id=tenant, name="Invalid ledger cannot enter workflow",
+        is_valid=True,
+        nodes=[
+            {"id": "read", "type": "data_fetch",
+             "data": {"connector": "demo_finance"}},
+            {"id": "draft", "type": "action",
+             "data": {"connector": "demo_email",
+                      "operation": "draft_invoice_reminders"}},
+        ],
+        edges=[{"source": "read", "target": "draft"}],
+    )
+    db.add(definition)
+    db.commit()
+
+    run = workflow_engine.execute_workflow(
+        db, tenant, definition.id,
+        idempotency_key="invalid_read_" + invalid_balance.replace("-", "neg").replace(".", "_"),
+    )
+    assert run.status == "failed"
+    assert run.verified_success is False
+    assert run.step_results["read"]["status"] == "failed"
+    assert "draft" not in run.step_results
+    assert db.query(SideEffectOutbox).filter_by(
+        business_id=tenant, run_id=run.id
+    ).count() == 0
