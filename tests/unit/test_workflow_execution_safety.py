@@ -260,3 +260,57 @@ def test_untrusted_label_cannot_override_explicit_connector(db):
         run = workflow_engine.execute_workflow(db, "tenant-a", wf.id)
     assert run.status == "failed"
     read.assert_not_called()
+
+
+def test_failed_workflow_never_logs_untrusted_exception_text(db, caplog):
+    """An adapter error may contain tenant records or provider credentials."""
+    import logging
+    node_id = "PRIVATE_SYNTHETIC_NODE_IDENTIFIER"
+    secret = "SECRET_SYNTHETIC_TENANT_PAYLOAD_991"
+    wf = make_workflow(db, [
+        {"id": node_id, "type": "trigger", "data": {}},
+    ])
+    with caplog.at_level(logging.WARNING, logger="apps.api.services.workflow_engine"):
+        with patch.object(workflow_engine, "_dispatch_node_tool",
+                          side_effect=RuntimeError(secret)):
+            run = workflow_engine.execute_workflow(db, "tenant-a", wf.id)
+    messages = "\n".join(
+        record.getMessage() for record in caplog.records
+        if record.name == "apps.api.services.workflow_engine"
+    )
+    assert run.status == "failed"
+    assert run.verified_success is False
+    assert run.step_results[node_id]["error_type"] == "RuntimeError"
+    assert "RuntimeError" in messages
+    assert node_id not in messages
+    assert secret not in messages
+
+
+def test_failed_approved_workflow_never_logs_exception_payload(db, caplog):
+    """Founder authorization does not authorize leaking provider error text."""
+    import logging
+    node_id = "PRIVATE_SYNTHETIC_APPROVED_STEP"
+    secret = "SECRET_SYNTHETIC_APPROVED_PAYLOAD_992"
+    wf = make_workflow(db, [
+        {"id": node_id, "type": "calculate",
+         "data": {"connector": "demo_finance", "risk": "high"}},
+    ])
+    run = workflow_engine.execute_workflow(db, "tenant-a", wf.id)
+    assert run.status == "awaiting_approval"
+    request = db.query(ApprovalRequest).filter_by(workflow_run_id=run.id).one()
+    with caplog.at_level(logging.WARNING, logger="apps.api.services.workflow_engine"):
+        with patch.object(workflow_engine, "_dispatch_node_tool",
+                          side_effect=RuntimeError(secret)):
+            result = workflow_engine.approve_and_resume_run(
+                db, run.id, request.id, "tenant-a"
+            )
+    messages = "\n".join(
+        record.getMessage() for record in caplog.records
+        if record.name == "apps.api.services.workflow_engine"
+    )
+    assert result.status == "failed"
+    assert result.verified_success is False
+    assert result.step_results[node_id]["error_type"] == "RuntimeError"
+    assert "RuntimeError" in messages
+    assert node_id not in messages
+    assert secret not in messages
