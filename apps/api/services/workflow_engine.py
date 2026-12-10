@@ -24,7 +24,10 @@ class ToolRegistry:
     
     @staticmethod
     def read_overdue_invoices(db: Session, business_id: str, **kwargs) -> Dict[str, Any]:
-        from apps.api.services.finance_ledger import invoice_balance
+        from apps.api.services.finance_ledger import invoice_balance, precision
+        from apps.api.models.business import Business
+        business = db.query(Business).filter_by(id=business_id).first() if isinstance(db, Session) else None
+        scale = precision(business.currency) if business else 2
         invoices = db.query(Invoice).filter(
             Invoice.business_id == business_id,
             Invoice.status == "overdue"
@@ -32,7 +35,10 @@ class ToolRegistry:
         return {
             "count": len(invoices),
             "invoices": [
-                {"id": i.id, "number": i.invoice_number, "customer": i.customer_name, "amount": float(invoice_balance(db,business_id,i)) if i.amount is not None else None, "due_date": str(i.due_date)}
+                {"id": i.id, "number": i.invoice_number, "customer": i.customer_name,
+                 "amount": float(_money(invoice_balance(db, business_id, i),
+                                        "invoice.balance", scale)),
+                 "due_date": str(i.due_date)}
                 for i in invoices
             ]
         }
