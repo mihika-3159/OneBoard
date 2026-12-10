@@ -299,8 +299,22 @@ def test_review_has_bounded_headroom_for_full_structured_result(setup,monkeypatc
 
 @pytest.mark.parametrize("requested", [None, 192, 256, 384])
 def test_paired_benchmark_equal_bounded_generation_budget(monkeypatch, requested):
-    from scripts.benchmark_batch_s import LiveGateway
-    from types import SimpleNamespace
+    # Isolate optional deployment imports, not the gateway under test.
+    import sys
+    from types import SimpleNamespace, ModuleType
+    hf = ModuleType("huggingface_hub")
+    hf.HfApi = object
+    helper = ModuleType("scripts.benchmark_hf_models")
+    for name in ("MODEL", "BENCHMARK_MODEL", "restore", "upload", "benchmark_source", "check"):
+        setattr(helper, name, None)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hf)
+    monkeypatch.setitem(sys.modules, "scripts.benchmark_hf_models", helper)
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("_batch_s_gateway_test", Path(__file__).resolve().parents[2] / "scripts/benchmark_batch_s.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    LiveGateway = module.LiveGateway
     import httpx
     for model in ("baseline", "candidate"):
         gateway = LiveGateway.__new__(LiveGateway)
