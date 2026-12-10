@@ -1,6 +1,6 @@
 from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
-from sqlalchemy import text, or_
+from sqlalchemy import text
 import re
 from datetime import datetime, timedelta
 import json
@@ -27,7 +27,7 @@ class ToolRegistry:
         from apps.api.services.finance_ledger import invoice_balance
         invoices = db.query(Invoice).filter(
             Invoice.business_id == business_id,
-            or_(Invoice.status == "overdue", (Invoice.status == "sent") & (Invoice.due_date < datetime.utcnow()))
+            Invoice.status == "overdue"
         ).order_by(Invoice.id).all()
         return {
             "count": len(invoices),
@@ -41,7 +41,7 @@ class ToolRegistry:
     def calculate_invoice_totals(db: Session, business_id: str, **kwargs) -> Dict[str, Any]:
         invoices = db.query(Invoice).filter(
             Invoice.business_id == business_id,
-            or_(Invoice.status == "overdue", (Invoice.status == "sent") & (Invoice.due_date < datetime.utcnow()))
+            Invoice.status == "overdue"
         ).order_by(Invoice.id).all()
         # A financial workflow must not bypass the dashboard's data
         # quality checks: a negative, NaN, or missing amount must fail the
@@ -65,7 +65,7 @@ class ToolRegistry:
     def draft_invoice_reminder_emails(db: Session, business_id: str, **kwargs) -> Dict[str, Any]:
         invoices = db.query(Invoice).filter(
             Invoice.business_id == business_id,
-            or_(Invoice.status == "overdue", (Invoice.status == "sent") & (Invoice.due_date < datetime.utcnow()))
+            Invoice.status == "overdue"
         ).order_by(Invoice.id).all()
         drafts = []
         for inv in invoices:
