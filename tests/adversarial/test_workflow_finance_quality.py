@@ -1,5 +1,5 @@
 """Ensure executable finance tools reject invalid records and tenant leaks."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -108,3 +108,75 @@ def test_invalid_invoice_causes_workflow_failure_instead_of_action_success(recor
     assert result.status == "failed"
     assert result.verified_success is False
     assert result.step_results["sum"]["status"] == "failed"
+
+
+def test_expired_sent_invoice_never_becomes_overdue_without_status(records):
+    """Independent recorded-status oracle across dashboard and durable workflow.
+
+    A past due date does not establish that a merely sent invoice is unpaid.
+    The workflow must not count it, draft a collection notice, or leak
+    another tenant's overdue invoice, including after an idempotent retry.
+    """
+    from apps.api.services.financial_metrics import calculate_business_financials
+    from apps.api.models.operations import SideEffectOutbox
+
+    db, a, b = records
+    sent = Invoice(
+        business_id=a, customer_name="Sent but not confirmed overdue",
+        invoice_number="A-SENT", status="sent", amount=800.50,
+        due_date=datetime.utcnow() - timedelta(days=30),
+    )
+    db.add(sent)
+    db.commit()
+
+    snapshot = calculate_business_financials(db, a)
+    assert snapshot["overdue_receivables_amount"] == 12.75
+    assert snapshot["overdue_invoices_count"] == 1
+    assert snapshot["financial_data_verified"] is False
+
+    definition = WorkflowDefinition(
+        business_id=a, name="Synthetic collections decision",
+        is_valid=True,
+        nodes=[
+            {"id": "read", "type": "data_fetch", "data": {"connector": "demo_finance"}},
+            {"id": "total", "type": "calculate", "data": {"connector": "demo_finance"}},
+            {"id": "draft", "type": "action",
+             "data": {"connector": "demo_email", "operation": "draft_invoice_reminders"}},
+        ],
+        edges=[
+            {"source": "read", "target": "total"},
+            {"source": "total", "target": "draft"},
+        ],
+    )
+    db.add(definition)
+    db.commit()
+
+    run = workflow_engine.execute_workflow(
+        db, a, definition.id, idempotency_key="sent_status_oracle_0001"
+    )
+    assert run.status == "completed"
+    assert run.verified_success is False
+    result = run.step_results
+    assert [result[k]["status"] for k in ("read", "total", "draft")] == [
+        "success", "success", "success"
+    ]
+    assert result["read"]["result"]["count"] == 1
+    assert [item["number"] for item in result["read"]["result"]["invoices"]] == ["A1"]
+    assert result["total"]["result"]["total_overdue"] == 12.75
+    assert result["total"]["result"]["invoice_count"] == 1
+    drafts = result["draft"]["result"]["drafts"]
+    assert result["draft"]["result"]["drafts_created"] == 1
+    assert [draft["invoice_id"] for draft in drafts] == [
+        result["read"]["result"]["invoices"][0]["id"]
+    ]
+    assert sent.id not in repr(result)
+    assert "999999" not in repr(result)
+    assert b not in repr(result)
+
+    retry = workflow_engine.execute_workflow(
+        db, a, definition.id, idempotency_key="sent_status_oracle_0001"
+    )
+    assert retry.id == run.id
+    assert db.query(SideEffectOutbox).filter_by(
+        business_id=a, run_id=run.id, kind="invoice_reminder_draft"
+    ).count() == 1
