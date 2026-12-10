@@ -1,0 +1,5 @@
+{
+  "mode": "submit",
+  "purpose": "One private, synthetic-only, free dual-T4 Batch S verification of corrected equal 384-token model budget at exact head; no automatic retry",
+  "max_submissions": 1
+}
