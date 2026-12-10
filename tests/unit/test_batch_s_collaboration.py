@@ -295,3 +295,26 @@ def test_review_has_bounded_headroom_for_full_structured_result(setup,monkeypatc
     done=asyncio.run(rt.run_remaining(db,a,run.id))
     assert done.status=="completed"
     assert [call["max_output_tokens"] for call in calls]==[192,256]
+
+
+@pytest.mark.parametrize("requested", [None, 192, 256, 384])
+def test_paired_benchmark_equal_bounded_generation_budget(monkeypatch, requested):
+    from scripts.benchmark_batch_s import LiveGateway
+    from types import SimpleNamespace
+    import httpx
+    for model in ("baseline", "candidate"):
+        gateway = LiveGateway.__new__(LiveGateway)
+        gateway.model, gateway.calls, gateway.failed = model, [], False
+        captured = []
+        async def send(*args):
+            captured.append(args[3])
+            return httpx.Response(200, json={"done_reason":"stop",
+                "gpu_generation_seconds":1.0, "message":{"content":"{}"},
+                "prompt_eval_count":10, "eval_count":2})
+        gateway.adapter = SimpleNamespace(origin="https://synthetic.invalid",
+            protocol="test_fixture", send=send)
+        result = asyncio.run(gateway.chat_complete(
+            [{"role":"user","content":"Synthetic review"}],
+            model=model, format_json=True, max_output_tokens=requested))
+        assert captured[0]["options"]["num_predict"] == 384
+        assert len(captured) == 1 and not result["output_limit_reached"]
