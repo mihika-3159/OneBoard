@@ -1,7 +1,5 @@
 {
-  "mode": "recover",
-  "purpose": "Recover timed-out existing Kaggle notebook without any GPU submission",
-  "source_revision": "e8f7a683fc11d5513898611d2b7d4b6067866e0f",
-  "source_run": "48230788178-1",
-  "max_submissions": 0
+  "mode": "submit",
+  "purpose": "One private, synthetic-only, free dual-T4 Batch S verification of corrected equal 384-token model budget at exact head; no automatic retry",
+  "max_submissions": 1
 }
