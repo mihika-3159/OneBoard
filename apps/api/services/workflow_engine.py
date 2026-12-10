@@ -333,7 +333,7 @@ class WorkflowEngine:
                     canonical_digest(result)
                     db.flush()
             except Exception as exc:
-                logger.warning("Workflow run %s failed at step %s: %s", run.id, node_id, exc)
+                logger.warning("Workflow execution failed (run %s; exception type %s)", run.id, type(exc).__name__)
                 step_results[node_id] = {
                     "status": "failed",
                     "error_type": type(exc).__name__,
@@ -652,7 +652,7 @@ class WorkflowEngine:
                     canonical_digest(result)
                     db.flush()
             except Exception as exc:
-                logger.warning("Approved workflow action %s failed: %s", checkpoint, exc)
+                logger.warning("Approved workflow execution failed (run %s; exception type %s)", run.id, type(exc).__name__)
                 step_results[checkpoint] = {
                     "status": "failed",
                     "error_type": type(exc).__name__,
