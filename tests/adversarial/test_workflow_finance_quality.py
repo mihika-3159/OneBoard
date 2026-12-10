@@ -180,3 +180,69 @@ def test_expired_sent_invoice_never_becomes_overdue_without_status(records):
     assert db.query(SideEffectOutbox).filter_by(
         business_id=a, run_id=run.id, kind="invoice_reminder_draft"
     ).count() == 1
+
+
+def test_failed_draft_is_not_replayed_after_uncertain_result(records):
+    """A failed local effect cannot be replayed by retrying the request key.
+
+    A new explicitly identified request can run after operator review, but
+    neither a failure nor an old idempotent retry claims external delivery.
+    """
+    from unittest.mock import patch
+    from apps.api.models.operations import SideEffectOutbox
+
+    db, tenant, _ = records
+    definition = WorkflowDefinition(
+        business_id=tenant, name="Synthetic draft failure recovery",
+        is_valid=True,
+        nodes=[
+            {"id": "read", "type": "data_fetch",
+             "data": {"connector": "demo_finance"}},
+            {"id": "draft", "type": "action",
+             "data": {"connector": "demo_email",
+                      "operation": "draft_invoice_reminders"}},
+        ],
+        edges=[{"source": "read", "target": "draft"}],
+    )
+    db.add(definition)
+    db.commit()
+
+    with patch.object(
+        ToolRegistry, "draft_invoice_reminder_emails",
+        side_effect=RuntimeError("synthetic unavailable adapter")
+    ) as failing:
+        interrupted = workflow_engine.execute_workflow(
+            db, tenant, definition.id, idempotency_key="draft_failure_retry_001"
+        )
+    failing.assert_called_once()
+    assert interrupted.status == "failed"
+    assert interrupted.verified_success is False
+    assert interrupted.step_results["read"]["status"] == "success"
+    assert interrupted.step_results["draft"]["status"] == "failed"
+    assert db.query(SideEffectOutbox).filter_by(
+        business_id=tenant, run_id=interrupted.id
+    ).count() == 0
+
+    with patch.object(ToolRegistry, "draft_invoice_reminder_emails") as forbidden:
+        retry = workflow_engine.execute_workflow(
+            db, tenant, definition.id, idempotency_key="draft_failure_retry_001"
+        )
+    forbidden.assert_not_called()
+    assert retry.id == interrupted.id
+    assert retry.status == "failed"
+
+    # A distinct, explicit operator request remains synthetic and may draft
+    # locally after the original failure is inspected; it never sends email.
+    recovered = workflow_engine.execute_workflow(
+        db, tenant, definition.id, idempotency_key="draft_reviewed_retry_002"
+    )
+    assert recovered.status == "completed"
+    assert recovered.verified_success is False
+    assert recovered.step_results["draft"]["result"]["drafts_created"] == 1
+    assert db.query(SideEffectOutbox).filter_by(
+        business_id=tenant, run_id=recovered.id,
+        kind="invoice_reminder_draft"
+    ).count() == 1
+    assert db.query(SideEffectOutbox).filter_by(
+        business_id=tenant, run_id=interrupted.id
+    ).count() == 0
