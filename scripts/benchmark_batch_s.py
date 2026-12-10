@@ -54,7 +54,10 @@ class LiveGateway:
             raise RuntimeError("No replay after provider rejection")
         if model!=self.model or not format_json:
             raise ValueError("Unexpected model or protocol")
-        limit=max_output_tokens or 256
+        # Apply the same bounded JSON budget to both pinned models. The prior
+        # 256-token baseline review exhausted its budget before closing JSON.
+        # No retries, output repair, or acceptance threshold changes.
+        limit=max(max_output_tokens or 256, 384)
         fitted=fit_prompt([{"role":"system","content":(system_prompt or "")+"\n"+BOUNDARY}]+messages,8192-limit-64)
         if fitted is None:
             self.failed=True
