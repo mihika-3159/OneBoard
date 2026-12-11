@@ -16,6 +16,17 @@ async function register(page:import('@playwright/test').Page){
 }
 test('accessibility tree, keyboard navigation and automated WCAG checks for all tabs',async({page},info)=>{
  test.setTimeout(180000);await register(page);
+ const overview=page.locator('.oneboard-overview');
+ await expect(overview.getByText(/Financial figures are user-recorded and not independently reconciled/)).toBeVisible();
+ await expect(overview.getByRole('region',{name:'Financial records'})).toBeVisible();
+ await expect(overview.locator('.btn-primary')).toHaveCount(1);
+ await expect(overview.locator('.glass-panel, .card-metric, .gradient-text, .status-dot-live, .animate-pulse')).toHaveCount(0);
+ const button=overview.getByRole('button',{name:'Convene Council'});
+ expect(await button.evaluate(el=>getComputedStyle(el).backgroundImage)).toBe('none');
+ expect(await button.evaluate(el=>getComputedStyle(el).boxShadow)).toBe('none');
+ await expect(overview.getByText('Not assessed',{exact:true})).toBeVisible();
+ await button.click();
+ await expect(page.getByRole('main',{name:'Boardroom',exact:true})).toBeVisible();
  const violations:unknown[]=[];
  for(const tab of tabs){
   const b=page.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name:new RegExp(tab)});
@@ -52,19 +63,4 @@ test('large workflow inventory remains bounded and keyboard-selectable',async({p
  const row=page.getByRole('button',{name:/Synthetic workflow 25 /});await row.focus();await page.keyboard.press('Enter');await expect(row).toHaveAttribute('aria-pressed','true');
  const alternative=page.getByText('Workflow text alternative',{exact:true});await alternative.focus();await page.keyboard.press('Enter');const structure=page.getByRole('region',{name:'Workflow structure'});await expect(structure).toBeVisible();await expect(structure.getByText('Start',{exact:true})).toBeVisible();
  expect(Date.now()-start).toBeLessThan(15000);
-});
-
-test('overview uses flat financial records and one primary decision action',async({page})=>{
- await register(page);
- const overview=page.locator('.oneboard-overview');
- await expect(overview.getByText(/Financial figures are user-recorded and not independently reconciled/)).toBeVisible();
- await expect(overview.getByRole('region',{name:'Financial records'})).toBeVisible();
- await expect(overview.locator('.btn-primary')).toHaveCount(1);
- await expect(overview.locator('.glass-panel, .card-metric, .gradient-text, .status-dot-live, .animate-pulse')).toHaveCount(0);
- const button=overview.getByRole('button',{name:'Convene Council'});
- expect(await button.evaluate(el=>getComputedStyle(el).backgroundImage)).toBe('none');
- expect(await button.evaluate(el=>getComputedStyle(el).boxShadow)).toBe('none');
- await expect(overview.getByText('Not assessed',{exact:true})).toBeVisible();
- await button.click();
- await expect(page.getByRole('main',{name:'Boardroom',exact:true})).toBeVisible();
 });
