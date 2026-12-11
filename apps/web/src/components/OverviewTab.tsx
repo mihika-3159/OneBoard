@@ -49,7 +49,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ onNavigate }) => {
 
   return (
     <div className="oneboard-overview space-y-6">
-      <header className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-700">
+      <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-700">
         <div>
           <p className="text-slate-400">Workspace overview</p>
           <h1 className="text-white">{business?.name || 'Your workspace'}</h1>
@@ -58,7 +58,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ onNavigate }) => {
         <button onClick={() => onNavigate('boardroom')} className="btn-primary px-4 py-2 flex items-center gap-2">
           Convene Council <ArrowRight aria-hidden="true" className="w-4 h-4" />
         </button>
-      </header>
+      </div>
 
       {loadError && (
         <div role="alert" className="text-rose-300 border-b border-slate-700 pb-4">
