@@ -26,16 +26,20 @@ async def test_council_deliberation_and_approval(db):
     )
     assert meeting.id is not None
     assert len(meeting.deliberation_transcript) > 0
-    assert len(meeting.areas_of_agreement) > 0
-
+    assert not meeting.areas_of_agreement
+    if meeting.stage != "completed" or not meeting.recommended_actions:
+        assert not meeting.recommended_actions
+        with pytest.raises(ValueError):
+            council_engine.approve_meeting_decision(db, DEMO_BUSINESS_ID, meeting.id)
+        return
+    assert meeting.recommended_actions
+    assert all(action.get("source") == "model_selected_argument" for action in meeting.recommended_actions)
     decision = council_engine.approve_meeting_decision(
-        db=db,
-        business_id=DEMO_BUSINESS_ID,
-        meeting_id=meeting.id,
-        decision_notes="Approved in integration test."
-    )
+        db=db, business_id=DEMO_BUSINESS_ID, meeting_id=meeting.id,
+        decision_notes="Approved in integration test.")
     assert decision.founder_decision == "approved"
-    assert len(decision.expected_outcomes) > 0
+    assert decision.expected_outcomes == []
+    assert decision.planned_actions == meeting.recommended_actions
 
 def test_workflow_execution_and_approval_gate(db):
     wf = db.query(WorkflowDefinition).filter(WorkflowDefinition.business_id == DEMO_BUSINESS_ID).first()

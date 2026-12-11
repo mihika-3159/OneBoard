@@ -1,0 +1,138 @@
+name: OneBoard ZeroGPU read-only diagnostics
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/p0-auth-tenant-isolation]
+    paths:
+      - '.github/workflows/hf-readonly-diagnostics.yml'
+permissions:
+  contents: read
+concurrency:
+  group: oneboard-hf-pilot
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install isolated diagnostic SDK
+        run: 'python -m pip install --only-binary=:all: huggingface_hub==2.5.0 httpx==0.28.1'
+      - name: Inspect authenticated runtime logs and quota without generating
+        env:
+          HF_TOKEN: ${{ secrets.HF_SPACE_DEPLOY_TOKEN }}
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: |
+          python - <<'PY'
+          import collections, json, os, re
+          from datetime import datetime, timezone
+          from huggingface_hub import HfApi, hf_hub_download
+          from pathlib import Path
+          import hashlib
+          import httpx
+
+          space = "Mihika-Singh/oneboard-inference"
+          token = os.environ.get("HF_TOKEN")
+          if not token:
+              raise SystemExit("Existing authorized repository secret unavailable")
+          api = HfApi(token=token)
+          report = {"checked_at": datetime.now(timezone.utc).isoformat(),
+                    "space": space, "gpu_requests": 0, "space_mutations": 0}
+          def failure(exc):
+              response = getattr(exc, "response", None)
+              return {"exception_type": type(exc).__name__,
+                      "http_status": getattr(response, "status_code", None)}
+          def enumval(x):
+              return str(getattr(x, "value", x))
+          try:
+              info = api.space_info(space)
+              runtime = api.get_space_runtime(space)
+              report["runtime"] = {"stage": enumval(runtime.stage),
+                  "hardware": enumval(runtime.hardware),
+                  "requested_hardware": enumval(runtime.requested_hardware),
+                  "private": bool(info.private), "source_revision": info.sha}
+              zero = lambda v: str(getattr(v, 'value', v) or '').lower().startswith('zero')
+              report['safety_checks'] = {'private': bool(info.private), 'current_zerogpu': zero(runtime.hardware),
+                  'requested_zerogpu_or_unset': not runtime.requested_hardware or zero(runtime.requested_hardware)}
+              try:
+                  remote = Path(hf_hub_download(repo_id=space, repo_type='space', filename='app.py', revision=info.sha, token=token)).read_bytes()
+                  local = Path('deploy/hf-space/app.py').read_bytes()
+                  report['baseline_source'] = {'matches': remote == local,
+                      'remote_sha256': hashlib.sha256(remote).hexdigest(), 'expected_sha256': hashlib.sha256(local).hexdigest()}
+              except Exception as exc:
+                  report['baseline_source_error'] = failure(exc)
+              origin = info.host
+              if isinstance(origin, str) and re.fullmatch(r"https://[a-z0-9-]+\.hf\.space", origin):
+                  with httpx.Client(timeout=12, follow_redirects=False, trust_env=False,
+                                    headers={"Authorization": "Bearer " + token}) as client:
+                      result = client.get(origin + "/config")
+                      report["gradio_config"] = {"http_status": result.status_code}
+                      if result.status_code == 200:
+                          config = result.json()
+                          report["gradio_config"].update({"version": config.get("version"),
+                              "generate_endpoint_present": any(d.get("api_name") == "generate"
+                                  for d in config.get("dependencies", []) if isinstance(d, dict)),
+                              "show_error": config.get("show_error")})
+          except Exception as exc:
+              report["runtime_error"] = failure(exc)
+          try:
+              quota = api.get_zero_gpu_quota()
+              report["quota"] = {"base_gpu_seconds": quota.base, "remaining_gpu_seconds": quota.remaining,
+                  "resets_at": quota.resets_at.isoformat() if quota.resets_at else None,
+                  "overquota_used": quota.overquota_used}
+          except Exception as exc:
+              report["quota_error"] = failure(exc)
+          patterns = {
+              "quota_exceeded": r"quota.*(?:exceed|insufficient|exhaust)|(?:exceed|insufficient|exhaust).*quota",
+              "gpu_allocation": r"gpu.*(?:allocat|unavailable|not available|busy|queue|schedul)|zerogpu.*(?:error|fail)",
+              "cuda_oom": r"cuda out of memory|outofmemoryerror|cuda.*memory allocation",
+              "cuda_runtime": r"cuda error|cuda initialization|cuda driver|cuda.*illegal memory",
+              "gpu_worker": r"worker.*(?:died|crash|fail)|process.*(?:killed|terminated)|brokenpipeerror",
+              "invalid_json": r"model did not produce a json object|jsondecodeerror|empty completion",
+              "context_limit": r"pilot context limit|context length exceeded",
+              "tokenizer_or_grammar": r"lmformatenforcer|prefix_allowed_tokens|jsonschemaparser|tokenizer.*(?:error|exception)",
+              "authorization": r"unauthorized|forbidden|permission denied|authentication failed|invalid token",
+              "network_timeout": r"timeouterror|timed out|connectionerror|connection reset",
+              "traceback": r"traceback \(most recent call last\)",
+              "dependency": r"modulenotfounderror|importerror|attributeerror",
+          }
+          for kind in ("run", "build"):
+              counts = collections.Counter()
+              types = collections.Counter()
+              lines = 0
+              try:
+                  # Never publish raw logs, prompts, paths, headers or credentials.
+                  for line in api.fetch_space_logs(space, build=kind == "build", follow=False):
+                      lines += 1
+                      lower = line.lower()
+                      for label, pattern in patterns.items():
+                          if re.search(pattern, lower):
+                              counts[label] += 1
+                      for name in ("RuntimeError","ValueError","TypeError","AttributeError",
+                                   "ImportError","ModuleNotFoundError","OutOfMemoryError",
+                                   "TimeoutError","ConnectionError","JSONDecodeError","GPUError"):
+                          if re.search(r"\b" + name + r":", line):
+                              types[name] += 1
+                      if lines >= 10000:
+                          break
+                  report[kind + "_logs"] = {"lines_examined": lines,
+                      "matched_diagnostics": dict(counts), "exception_types": dict(types),
+                      "truncated": lines >= 10000}
+              except Exception as exc:
+                  report[kind + "_logs_error"] = failure(exc)
+          print(json.dumps(report, indent=2))
+          with open("hf-readonly-diagnostics.json", "w") as f:
+              json.dump(report, f, indent=2)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: hf-readonly-diagnostics
+          path: hf-readonly-diagnostics.json
+          if-no-files-found: warn
+          retention-days: 7
