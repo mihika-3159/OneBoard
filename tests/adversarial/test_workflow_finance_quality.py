@@ -294,3 +294,87 @@ def test_invalid_ledger_balance_cannot_succeed_as_workflow_read(
     assert db.query(SideEffectOutbox).filter_by(
         business_id=tenant, run_id=run.id
     ).count() == 0
+
+
+def test_mismatched_journal_base_currency_blocks_collection_until_repaired(records, monkeypatch):
+    from datetime import date
+    from decimal import Decimal
+    from sqlalchemy.orm import sessionmaker
+    from apps.api.services import finance_ledger, scheduler_service as scheduler_module
+    from apps.api.services.financial_metrics import calculate_business_financials
+    from apps.api.models.operations import JournalEntry, SideEffectOutbox
+
+    db, tenant, outsider = records
+    db.get(Business, tenant).currency = "AED"
+    invoice = db.query(Invoice).filter_by(business_id=tenant, status="overdue").one()
+    invoice.due_date = datetime.utcnow() - timedelta(days=2)
+    db.commit()
+    entry = finance_ledger.post(
+        db, tenant, str(uuid4()), reference="oracle-currency-001",
+        kind="invoice_issue", amount="12.75", currency="AED",
+        fx_rate="1", fx_source="same_currency", booked_on=date.today().isoformat(),
+        evidence_text="Synthetic invoice recognition", invoice_id=invoice.id,
+    )
+    invoice_id, entry_id = invoice.id, entry.id
+    assert finance_ledger.invoice_balance(db, tenant, invoice) == Decimal("12.75")
+    assert ToolRegistry.calculate_invoice_totals(db, tenant)["total_overdue"] == 12.75
+
+    # Simulate an inconsistent restored journal: every entry agrees with
+    # itself, but the base denomination no longer matches the workspace.
+    entry.base_currency = "USD"
+    db.commit()
+    snapshot = calculate_business_financials(db, tenant)
+    assert snapshot["financial_data_status"] == "needs_review"
+    assert snapshot["overdue_receivables_amount"] == 0
+    assert f"invalid_overdue_invoice_amount:{invoice_id}" in snapshot["financial_data_issues"]
+    for operation in (ToolRegistry.read_overdue_invoices,
+                      ToolRegistry.calculate_invoice_totals,
+                      ToolRegistry.draft_invoice_reminder_emails):
+        with pytest.raises(ValueError, match="workspace currency"):
+            operation(db, tenant)
+
+    definition = WorkflowDefinition(
+        business_id=tenant, name="Currency consistency oracle", is_valid=True,
+        nodes=[
+            {"id": "read", "type": "data_fetch", "data": {"connector": "demo_finance"}},
+            {"id": "draft", "type": "action",
+             "data": {"connector": "demo_email", "operation": "draft_invoice_reminders"}},
+        ],
+        edges=[{"source": "read", "target": "draft"}],
+    )
+    db.add(definition)
+    db.commit()
+    definition_id = definition.id
+    run = workflow_engine.execute_workflow(
+        db, tenant, definition_id, idempotency_key="currency_mismatch_001"
+    )
+    assert run.status == "failed"
+    assert run.verified_success is False
+    assert "draft" not in run.step_results
+    assert db.query(SideEffectOutbox).filter_by(business_id=tenant, run_id=run.id).count() == 0
+    db.rollback()
+
+    monkeypatch.setattr(scheduler_module, "SessionLocal", sessionmaker(bind=db.get_bind()))
+    alerts = scheduler_module.SchedulerService().get_alerts(tenant)
+    assert [a["type"] for a in alerts] == ["financial_data_quality"]
+    assert "12.75" not in repr(alerts)
+    assert ToolRegistry.calculate_invoice_totals(db, outsider)["total_overdue"] == 999999
+
+    # Restore the original denomination; a new explicit run may now draft.
+    db.get(JournalEntry, entry_id).base_currency = "AED"
+    db.commit()
+    assert calculate_business_financials(db, tenant)["overdue_receivables_amount"] == 12.75
+    recovered = workflow_engine.execute_workflow(
+        db, tenant, definition_id, idempotency_key="currency_repaired_002"
+    )
+    assert recovered.status == "completed"
+    assert recovered.verified_success is False
+    drafts = recovered.step_results["draft"]["result"]["drafts"]
+    assert len(drafts) == 1
+    assert drafts[0]["invoice_id"] == invoice_id
+    assert "AED 12.75" in drafts[0]["body"]
+    assert "999999" not in repr(drafts)
+    db.rollback()
+    restored = scheduler_module.SchedulerService().get_alerts(tenant)
+    assert [a["type"] for a in restored] == ["receivables_overdue"]
+    assert "AED 12.75" in restored[0]["title"]

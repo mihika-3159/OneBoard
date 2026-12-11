@@ -102,8 +102,8 @@ def invoice_balance(db,tenant,invoice):
     """Legacy records remain explicitly unreconciled; enrolled invoices use the journal."""
     rows=invoice_entries(db,tenant,invoice.id)
     if rows:
-        base=rows[0].base_currency
-        if any(r.base_currency!=base for r in rows):raise ValueError("Invoice currency history is inconsistent")
+        base=workspace(db,tenant).currency
+        if any(r.base_currency!=base for r in rows):raise ValueError("Invoice currency history is inconsistent with workspace currency")
         return Decimal(major(receivable(rows),base))
     return legacy_balance(db,tenant,invoice)
 
