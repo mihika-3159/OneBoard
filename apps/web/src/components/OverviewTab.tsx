@@ -1,13 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import {
-  TrendingUp,
-  DollarSign,
-  Clock,
-  AlertTriangle,
-  ShieldCheck,
-  ArrowRight,
-  Sparkles,
-} from 'lucide-react';
+import { AlertTriangle, ArrowRight } from 'lucide-react';
 import { api } from '../services/api';
 import { DashboardMetrics, BusinessProfile, ProactiveAlert } from '../types';
 
@@ -56,203 +48,97 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ onNavigate }) => {
   const figuresAvailable = metrics !== null && metrics.financial_data_status === 'recorded';
 
   return (
-    <div className="space-y-6">
-      {/* Top Banner / Welcome */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-6 rounded-2xl glass-panel relative overflow-hidden">
-        <div className="relative z-10">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-              Dubai AI Agents Championship 2026–27
-            </span>
-            <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              9 Adviser Roles Available
-            </span>
-          </div>
-          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-white">
-            {business?.name || 'Your Workspace'} Operating System
-          </h1>
-          <p className="text-sm text-slate-400 mt-1 max-w-2xl">
-            Run a company of one with the capabilities of a team. Continuous business memory, visual workflow studio, and empirical outcome accountability.
-          </p>
+    <div className="oneboard-overview space-y-6">
+      <header className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-700">
+        <div>
+          <p className="text-slate-400">Workspace overview</p>
+          <h1 className="text-white">{business?.name || 'Your workspace'}</h1>
+          <p className="text-slate-300 mt-2">Review business records, outstanding commitments and decisions.</p>
         </div>
-
-        <div className="flex items-center gap-3 relative z-10">
-          <button
-            onClick={() => onNavigate('boardroom')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-xl transition shadow-lg shadow-indigo-600/20"
-          >
-            <Sparkles className="w-4 h-4" />
-            Convene Council
-          </button>
-
-        </div>
-      </div>
+        <button onClick={() => onNavigate('boardroom')} className="btn-primary px-4 py-2 flex items-center gap-2">
+          Convene Council <ArrowRight aria-hidden="true" className="w-4 h-4" />
+        </button>
+      </header>
 
       {loadError && (
-        <div role="alert" className="p-4 border border-rose-500/30 rounded-xl text-rose-300 text-sm">
+        <div role="alert" className="text-rose-300 border-b border-slate-700 pb-4">
           Dashboard records could not be loaded. No financial amounts have been inferred.
         </div>
       )}
-      {metrics && (
-        <div className="p-3 border border-amber-500/20 rounded-xl text-amber-300 text-xs">
-          Financial figures are user-recorded and not independently reconciled.
-          {metrics.financial_data_status === 'needs_review'
-            ? ' Invalid or ambiguous entries require correction before any runway assessment.'
-            : ''}
-        </div>
-      )}
-      {/* Proactive Hazards & Alerts Banner */}
       {alerts.length > 0 && (
-        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="p-2 rounded-lg bg-amber-500/20 text-amber-400 mt-0.5">
-              <AlertTriangle className="w-5 h-5" />
-            </div>
+        <section aria-label="Outstanding alerts" className="border-b border-slate-700 pb-4">
+          <div className="flex items-start gap-2 text-amber-200">
+            <AlertTriangle aria-hidden="true" className="w-5 h-5 shrink-0 mt-1" />
             <div>
-              <div className="text-sm font-semibold text-amber-200">
-                Proactive Executive Alert: {alerts[0].title}
-              </div>
-              <div className="text-xs text-amber-300/80 mt-0.5">
-                {alerts[0].description}
-              </div>
+              <h2>{alerts[0].title}</h2>
+              <p className="text-slate-300">{alerts[0].description}</p>
+              <button onClick={() => onNavigate('operations')} className="overview-link mt-2">Review alerts in Operations</button>
             </div>
           </div>
-          <button
-            onClick={() => onNavigate('operations')}
-            className="self-start md:self-auto text-xs font-semibold px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg transition border border-amber-500/30 flex items-center gap-1.5"
-          >
-            View Commitment <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        </section>
       )}
 
-      {/* Metrics Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl glass-panel glass-panel-hover transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Monthly Recurring Rev</span>
-            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400">
-              <TrendingUp className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-white mt-3 font-mono">
-            {metrics ? formatMoney(metrics.mrr) : 'Unavailable'}
-          </div>
-          <div className="text-xs text-emerald-400 flex items-center gap-1 mt-1 font-medium">
-            {metrics ? `${metrics.active_customers_count} active customer records (unverified)` : 'No source records loaded'}
-          </div>
-        </div>
-
-        <div className="p-5 rounded-2xl glass-panel glass-panel-hover transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Net Cash Runway</span>
-            <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-400">
-              <Clock className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-white mt-3 font-mono">
-            {figuresAvailable && metrics?.runway_months !== null && metrics?.runway_months !== undefined
-              ? `${metrics.runway_months} months` : 'Unavailable'}
-          </div>
-          <div className="text-xs text-slate-400 mt-1">
-            Cash: {metrics ? formatMoney(metrics.cash_balance) : 'Unavailable'} • Burn: {metrics ? formatMoney(metrics.monthly_burn) : 'Unavailable'}/mo
-          </div>
-        </div>
-
-        <div className="p-5 rounded-2xl glass-panel glass-panel-hover transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Overdue Receivables</span>
-            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400">
-              <DollarSign className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-white mt-3 font-mono">
-            {metrics ? formatMoney(metrics.overdue_receivables_amount) : 'Unavailable'}
-          </div>
-          <div className="text-xs text-amber-400 mt-1 flex items-center justify-between">
-            <span>{metrics?.overdue_invoices_count ?? 0} overdue invoice records</span>
-            <button onClick={() => onNavigate('workflows')} className="underline hover:text-amber-300">Run Recovery</button>
-          </div>
-        </div>
-
-        <div className="p-5 rounded-2xl glass-panel glass-panel-hover transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Accountability Index</span>
-            <div className="p-2 rounded-xl bg-purple-500/10 text-purple-400">
-              <ShieldCheck className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-white mt-3 font-mono">
-            Not assessed
-          </div>
-          <div className="text-xs text-purple-400 mt-1">
-            No independently verified outcome score yet
-          </div>
-        </div>
-      </div>
-
-      {/* Main Grid: Revenue Trend & Executive Council Status */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Historical data does not exist in these snapshots. Never draw a
-            time series from fabricated months or repeated current figures. */}
-        <div className="lg:col-span-2 p-6 rounded-2xl glass-panel">
-          <h2 className="text-base font-bold text-white">Financial Records & Provenance</h2>
-          <p className="text-xs text-slate-400 mt-2">
-            Historical financial trajectory is unavailable. This API provides a current,
-            user-recorded snapshot rather than a dated, independently reconciled ledger.
+      <section aria-label="Financial records" className="space-y-4">
+        <h2 className="text-white">Financial records</h2>
+        {metrics && (
+          <p className="text-slate-300">
+            Financial figures are user-recorded and not independently reconciled.
+            {metrics.financial_data_status === 'needs_review'
+              ? ' Invalid or ambiguous entries require correction before any runway assessment.'
+              : ''}
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5 text-sm">
-            <p className="text-slate-200">Recurring revenue: {metrics ? formatMoney(metrics.mrr) : 'Unavailable'}</p>
-            <p className="text-slate-200">Recurring expenses: {metrics ? formatMoney(metrics.monthly_burn) : 'Unavailable'}</p>
-            <p className="text-slate-200">Source records: {metrics?.financial_record_ids?.active_customer_ids.length ?? 0} active customers</p>
-            <p className="text-slate-200">Last record update: {metrics?.financial_data_updated_at || 'Not available'}</p>
+        )}
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 border-y border-slate-700 py-4">
+          <div>
+            <dt className="text-slate-300">Net cash runway</dt>
+            <dd className="overview-value text-white">{figuresAvailable && metrics?.runway_months !== null && metrics?.runway_months !== undefined
+              ? `${metrics.runway_months} months` : 'Unavailable'}</dd>
+            <dd className="text-slate-400">Cash: {metrics ? formatMoney(metrics.cash_balance) : 'Unavailable'} · Burn: {metrics ? formatMoney(metrics.monthly_burn) : 'Unavailable'}/mo</dd>
           </div>
-        </div>
-
-        {/* 9-Role Executive Council Snapshot */}
-        <div className="p-6 rounded-2xl glass-panel space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-white">AI Executive Council</h2>
-            <button
-              onClick={() => onNavigate('boardroom')}
-              className="text-xs font-semibold text-indigo-400 hover:text-indigo-300"
-            >
-              Enter Boardroom →
-            </button>
+          <div>
+            <dt className="text-slate-300">Overdue receivables</dt>
+            <dd className="overview-value text-white">{metrics ? formatMoney(metrics.overdue_receivables_amount) : 'Unavailable'}</dd>
+            <dd className="text-slate-400">{metrics ? `${metrics.overdue_invoices_count} overdue invoice records` : 'No source records loaded'}</dd>
+            <dd><button onClick={() => onNavigate('workflows')} className="overview-link">Run Recovery</button></dd>
           </div>
-          <p className="text-xs text-slate-400">
-            9 coordinated specialists operating on shared business memory with accountable deliberation.
-          </p>
-
-          <div className="space-y-2.5">
-            {[
-              { role: 'Chief of Staff', dept: 'Executive Office', status: 'Ready for Agenda' },
-              { role: 'Finance Adviser', dept: 'Finance', status: 'Review recorded financials' },
-              { role: 'Marketing Adviser', dept: 'Growth', status: 'Analysis not verified' },
-              { role: 'Operations Adviser', dept: 'Operations', status: 'Review workflow runs' },
-              { role: 'Technology Adviser', dept: 'Engineering', status: 'Availability unverified' },
-            ].map((adv) => (
-              <div key={adv.role} className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-center justify-between">
-                <div>
-                  <div className="text-xs font-semibold text-slate-200">{adv.role}</div>
-                  <div className="text-[11px] text-slate-500">{adv.dept}</div>
-                </div>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700/50">
-                  {adv.status}
-                </span>
-              </div>
-            ))}
+          <div>
+            <dt className="text-slate-300">Monthly recurring revenue</dt>
+            <dd className="overview-value text-white">{metrics ? formatMoney(metrics.mrr) : 'Unavailable'}</dd>
+            <dd className="text-slate-400">{metrics ? `${metrics.active_customers_count} active customer records (unverified)` : 'No source records loaded'}</dd>
           </div>
+          <div>
+            <dt className="text-slate-300">Accountability index</dt>
+            <dd className="overview-value text-white">Not assessed</dd>
+            <dd className="text-slate-400">No independently verified outcome score yet</dd>
+          </div>
+        </dl>
+        <p className="text-slate-400">Historical financial trajectory is unavailable. This is a current snapshot of recorded data.</p>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div><dt className="text-slate-400">Recurring expenses</dt><dd>{metrics ? formatMoney(metrics.monthly_burn) : 'Unavailable'}</dd></div>
+          <div><dt className="text-slate-400">Last record update</dt><dd>{metrics?.financial_data_updated_at || 'Not available'}</dd></div>
+        </dl>
+        <button onClick={() => onNavigate('finance')} className="overview-link">Review finance and ledger</button>
+      </section>
 
-          <button
-            onClick={() => onNavigate('command')}
-            className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-xl border border-slate-700/60 transition flex items-center justify-center gap-2"
-          >
-            Ask Founder Command Center
-          </button>
-        </div>
-      </div>
+      <section aria-label="Executive council" className="border-t border-slate-700 pt-4 space-y-4">
+        <h2 className="text-white">Executive council</h2>
+        <p className="text-slate-300">Choose an agenda for the advisers. Model availability and outcomes are verified separately.</p>
+        <ul className="divide-y divide-slate-700">
+          {[
+            ['Chief of Staff', 'Executive Office'],
+            ['Finance Adviser', 'Finance'],
+            ['Marketing Adviser', 'Growth'],
+            ['Operations Adviser', 'Operations'],
+            ['Technology Adviser', 'Engineering'],
+          ].map(([role, department]) => (
+            <li key={role} className="flex flex-wrap justify-between gap-2 py-2">
+              <span className="font-medium text-slate-100">{role}</span>
+              <span className="text-slate-400">{department}</span>
+            </li>
+          ))}
+        </ul>
+        <button onClick={() => onNavigate('command')} className="overview-link">Ask Founder Command Center</button>
+      </section>
     </div>
   );
 };

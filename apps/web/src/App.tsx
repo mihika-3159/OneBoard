@@ -180,7 +180,7 @@ export const App: React.FC = () => {
         <div className="space-y-6">
           {/* Logo & Product Name */}
           <div className="flex items-center gap-3 px-2 py-1">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-indigo-400 flex items-center justify-center shadow-lg shadow-indigo-600/30">
+            <div className="w-9 h-9 rounded-xl oneboard-brand flex items-center justify-center">
               <Sparkles className="w-5 h-5 text-white" />
             </div>
             <div>
@@ -204,7 +204,7 @@ export const App: React.FC = () => {
                   onClick={()=>{setConnectionIssue(null);setActiveTab(item.id)}}
                   className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
                     isActive
-                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                      ? 'nav-active text-white'
                       : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
                   }`}
                 >
@@ -253,7 +253,7 @@ export const App: React.FC = () => {
       {/* Main Content Area */}
       <div className="oneboard-content flex-1 min-w-0 flex flex-col h-screen overflow-hidden">
         {/* Top Header */}
-        <header className="oneboard-header h-16 shrink-0 border-b border-slate-800/80 bg-[#090e1b]/80 backdrop-blur px-6 flex items-center justify-between">
+        <header className="oneboard-header h-16 shrink-0 border-b border-slate-800/80 bg-[#090e1b] px-6 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider font-mono">
               {currentBusiness?.name || 'Northstar Studio'}
@@ -327,7 +327,7 @@ export const App: React.FC = () => {
         {/* Dynamic Tab Body */}
         <main id="workspace-main" tabIndex={-1} aria-label={navItems.find(n=>n.id===activeTab)?.label} className="oneboard-main flex-1 min-w-0 overflow-auto p-6">
     {connectionIssue&&<ScreenState retryLabel="Reload workspace view" kind="error" message={connectionIssue.message+(connectionIssue.write?' Action outcome may be unknown. Check history before retrying; no write was replayed.':' Refresh the view to retry reads.')} retry={connectionIssue.write?undefined:()=>{setConnectionIssue(null);setScreenRevision(n=>n+1)}} dismiss={()=>setConnectionIssue(null)}/>}
-    {showSetup&&activeTab==='overview'&&<section className="glass-panel rounded-xl p-4 mb-3 space-y-2" aria-label="Workspace setup"><h2 className="font-bold">Set up your workspace</h2><p>Start with account protection, recorded financial data and your model connection. No sample records or external services are added automatically.</p><div className="flex flex-wrap gap-2">{[['settings','Security and models'],['finance','Record finances'],['integrations','Review integrations']].map(([id,label])=><button key={id} className="btn-primary px-3 py-2" onClick={()=>setActiveTab(id)}>{label}</button>)}<button className="btn-ghost px-3 py-2" onClick={()=>setShowSetup(false)}>Dismiss setup guide</button></div></section>}
+    {showSetup&&activeTab==='overview'&&<section className="glass-panel rounded-xl p-4 mb-3 space-y-2" aria-label="Workspace setup"><h2 className="font-bold">Set up your workspace</h2><p>Start with account protection, recorded financial data and your model connection. No sample records or external services are added automatically.</p><div className="flex flex-wrap gap-2">{[['settings','Security and models'],['finance','Record finances'],['integrations','Review integrations']].map(([id,label])=><button key={id} className={id==='settings'?'btn-primary px-3 py-2':'btn-ghost px-3 py-2'} onClick={()=>setActiveTab(id)}>{label}</button>)}<button className="btn-ghost px-3 py-2" onClick={()=>setShowSetup(false)}>Dismiss setup guide</button></div></section>}
           <span className="sr-only" role="status" aria-live="polite">{navItems.find(n=>n.id===activeTab)?.label} workspace view</span>
           <details className="oneboard-help"><summary>Help with {navItems.find(n=>n.id===activeTab)?.label}</summary><p>{screenHelp[activeTab]}</p></details>
     <ScreenBoundary key={activeTab+':'+screenRevision}><Suspense fallback={<ScreenState kind="loading" message="Loading workspace view…"/>}>
@@ -387,10 +387,10 @@ export const App: React.FC = () => {
 
       {/* Founder Authentication Modal (when session expired or unauthenticated) */}
       {!isAuthenticated && (
-        <div className="fixed inset-0 z-50 overflow-auto flex items-start sm:items-center justify-center bg-black/85 backdrop-blur-md p-4" role="main" aria-label="Authentication">
-          <div className="my-auto p-4 sm:p-8 rounded-3xl bg-slate-900/95 border border-indigo-500/30 max-w-md w-full shadow-2xl space-y-6">
+        <div className="fixed inset-0 z-50 overflow-auto flex items-start sm:items-center justify-center bg-black/85 p-4" role="main" aria-label="Authentication">
+          <div className="my-auto p-4 sm:p-8 rounded-xl bg-slate-900 border border-slate-700 max-w-md w-full shadow-2xl space-y-6">
             <div className="text-center space-y-2">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-indigo-400 mx-auto flex items-center justify-center shadow-lg shadow-indigo-600/30">
+              <div className="w-12 h-12 rounded-2xl oneboard-brand mx-auto flex items-center justify-center">
                 <Sparkles className="w-6 h-6 text-white" />
               </div>
               <h2 className="text-xl font-bold text-white tracking-tight">
@@ -398,7 +398,7 @@ export const App: React.FC = () => {
               </h2>
               <p className="text-xs text-slate-400">
                 {isRegisterMode
-                  ? 'Set up an isolated enterprise workspace for your Company of One.'
+                  ? 'Create a private workspace for your business records and workflows.'
                   : 'Enter your credentials or access the local Northstar Studio demo.'}
               </p>
             </div>
@@ -478,7 +478,7 @@ export const App: React.FC = () => {
               <button
                 type="submit"
                 disabled={authLoading}
-                className="w-full py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white font-semibold text-xs rounded-xl shadow-lg shadow-indigo-600/30 transition flex items-center justify-center gap-2"
+                className="w-full py-2.5 px-4 btn-primary text-xs transition flex items-center justify-center gap-2"
               >
                 {authLoading ? (
                   <RefreshCw className="w-4 h-4 animate-spin" />
