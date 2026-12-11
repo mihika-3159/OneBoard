@@ -109,20 +109,15 @@ export const BoardroomTab: React.FC = () => {
       {inference.indicator}
       <button className="text-xs text-slate-300" onClick={async()=>{try{await api.reconcileCouncil();await loadData()}catch(e){console.error(e)}}}>Reconcile interrupted meetings</button>
       {/* Top Banner */}
-      <div className="p-5 rounded-2xl glass-panel flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="pb-4 border-b border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-              Closed Operational Loop
-            </span>
-            <span className="text-xs text-slate-400">9-Role Multi-Agent Executive Deliberation</span>
-          </div>
+          <p className="text-sm text-slate-400 mb-1">Council meetings and recorded decisions</p>
           <h1 className="text-xl font-bold text-white">Boardroom Deliberation & Governance</h1>
         </div>
 
         <button
           onClick={() => setIsConvening(!isConvening)}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl transition shadow-lg shadow-indigo-600/20"
+          className={`flex items-center gap-2 px-4 py-2 text-xs ${isConvening ? "btn-ghost" : "btn-primary"}`}
         >
           <Play className="w-3.5 h-3.5 fill-white" />
           Convene New Meeting
@@ -210,7 +205,7 @@ export const BoardroomTab: React.FC = () => {
             <button
               onClick={handleConvene}
               disabled={isDeliberating || selectedAdviserNames.length === 0}
-              className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-xl transition shadow-lg shadow-indigo-600/20"
+              className="btn-primary flex items-center gap-2 px-5 py-2.5 text-xs"
             >
               {isDeliberating ? (
                 <>

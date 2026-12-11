@@ -33,9 +33,16 @@ test('accessibility tree, keyboard navigation and automated WCAG checks for all 
   await b.focus();await page.keyboard.press('Enter');
   const main=page.getByRole('main',{name:tab,exact:true});await expect(main).toBeVisible();
   await expect(page.getByText('Loading workspace view…')).toHaveCount(0);
+  if(tab==='Boardroom'){
+   const convene=main.getByRole('button',{name:'Convene New Meeting'});
+   await expect(convene).toBeVisible();
+   await convene.hover();
+   await expect(convene).toHaveCSS('background-color','rgb(66, 110, 150)');
+   expect(await convene.evaluate(el=>getComputedStyle(el).boxShadow)).toBe('none');
+  }
   await page.addScriptTag({path:axePath});
   const result=await page.evaluate(async()=>{const axe=(window as any).axe;return axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}})});
-  violations.push(...result.violations.map((v:any)=>({tab,id:v.id,impact:v.impact,targets:v.nodes.map((n:any)=>n.target)})));
+  violations.push(...result.violations.map((v:any)=>({tab,id:v.id,impact:v.impact,targets:v.nodes.map((n:any)=>({target:n.target,html:n.html,summary:n.failureSummary}))})));
   const tree=await main.ariaSnapshot();expect(tree.length).toBeGreaterThan(0);
  }
  // Real keyboard focus/escape behavior is verified separately from axe.
